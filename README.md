@@ -163,6 +163,23 @@ process that holds the connection until the stream finishes. Consume the stream
 promptly: if the consumer stops asking for data for `:consumer_timeout` (default 30 s),
 the cursor is closed and `BeamExport.TimeoutError` is raised.
 
+### Excel and non-ASCII text
+
+Excel opens a double-clicked CSV file in the system's legacy encoding unless the file
+starts with a UTF-8 byte order mark, which garbles names like `José` or `東京`. Pass
+`bom: true` for files people will open in Excel:
+
+```elixir
+BeamExport.Plug.send_staged_export(conn, "users.csv", {MyApp.Repo, query},
+  bom: true,
+  headers: ["Name", "City"],
+  mapper: &[&1.name, &1.city]
+)
+```
+
+Leave it off for files read by programs: some parsers treat the BOM as part of the
+first header.
+
 ### Gzip
 
 ```elixir
@@ -187,6 +204,7 @@ Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature 
 | `:line_terminator` | all | `"\r\n"` | `"\r\n"` or `"\n"`. |
 | `:sanitize_formulas` | all | `true` | Prefix text starting with `= + - @` TAB or CR with `'` (see Security). |
 | `:include_record_in_errors` | all | `false` | Put record contents in `MappingError` (never in telemetry). |
+| `:bom` | all | `false` | Start the output with a UTF-8 byte order mark so Excel reads non-ASCII text correctly. |
 | `:max_rows` | Ecto | `500` | Rows per database fetch. |
 | `:timeout` | Ecto | `:infinity` | Maximum time the export may hold its DB connection; the export fails when it elapses. |
 | `:consumer_timeout` | `to_stream`, chunked | `30_000` | Max wait for the consumer to request the next batch. |
@@ -324,6 +342,8 @@ Emitted by `to_file/3` (`destination: :file`, also used by staged downloads) and
 
 1. Fork the repository and create a branch.
 2. `mix test` (the disk-full tests need `/dev/full`, so they run on Linux only).
+   To run the suite against PostgreSQL instead of SQLite:
+   `BEAM_EXPORT_TEST_DB=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432 mix test`.
 3. `mix format` and `mix compile --warnings-as-errors`.
 4. Open a pull request describing the change.
 

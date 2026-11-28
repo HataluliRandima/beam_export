@@ -47,6 +47,7 @@ defmodule BeamExport.MixProject do
       # Test and Dev dependencies
       {:nimble_csv, "~> 1.2", only: :test},
       {:ecto_sqlite3, "~> 0.15", only: [:dev, :test]},
+      {:postgrex, "~> 0.19", only: :test},
       {:benchee, "~> 1.0", only: [:dev, :test]},
       {:stream_data, "~> 1.0", only: [:dev, :test]},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},

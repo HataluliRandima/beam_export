@@ -12,6 +12,7 @@ defmodule BeamExport.Options do
     line_terminator: "\r\n",
     sanitize_formulas: true,
     include_record_in_errors: false,
+    bom: false,
     max_rows: 500,
     timeout: :infinity,
     batch_timeout: 120_000
@@ -27,6 +28,7 @@ defmodule BeamExport.Options do
     :line_terminator,
     :sanitize_formulas,
     :include_record_in_errors,
+    :bom,
     :max_rows,
     :timeout,
     :consumer_timeout,
@@ -118,7 +120,7 @@ defmodule BeamExport.Options do
   defp validate_value!(:line_terminator, value) when value in ["\r\n", "\n"], do: :ok
 
   defp validate_value!(key, value)
-       when key in [:sanitize_formulas, :include_record_in_errors, :atomic] and
+       when key in [:sanitize_formulas, :include_record_in_errors, :atomic, :bom] and
               is_boolean(value),
        do: :ok
 
@@ -163,7 +165,7 @@ defmodule BeamExport.Options do
 
   defp expected(key) when key in [:chunk_size, :max_rows], do: "Expected a positive integer"
 
-  defp expected(key) when key in [:sanitize_formulas, :include_record_in_errors, :atomic],
+  defp expected(key) when key in [:sanitize_formulas, :include_record_in_errors, :atomic, :bom],
     do: "Expected a boolean"
 
   defp expected(_key), do: "Expected a non-empty string"

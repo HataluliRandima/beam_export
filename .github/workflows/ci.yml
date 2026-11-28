@@ -6,16 +6,44 @@ on:
   pull_request:
     branches: [ main, master ]
 
+env:
+  MIX_ENV: test
+
 jobs:
   test:
-    name: Test (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
-    runs-on: ubuntu-22.04
+    name: Test (${{ matrix.db }}, Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
       matrix:
-        elixir: ['1.15.7', '1.16.3', '1.17.0']
-        otp: ['25.3', '26.2']
+        include:
+          # SQLite across the supported Elixir/OTP range.
+          - { elixir: '1.15', otp: '25', db: sqlite }
+          - { elixir: '1.16', otp: '26', db: sqlite }
+          - { elixir: '1.17', otp: '27', db: sqlite }
+          - { elixir: '1.18', otp: '27', db: sqlite }
+          - { elixir: '1.19', otp: '28', db: sqlite, lint: true }
+          # PostgreSQL on the oldest and newest supported versions.
+          - { elixir: '1.15', otp: '25', db: postgres }
+          - { elixir: '1.19', otp: '28', db: postgres }
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      BEAM_EXPORT_TEST_DB: ${{ matrix.db }}
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432
 
     steps:
       - name: Checkout code
@@ -28,7 +56,7 @@ jobs:
           otp-version: ${{ matrix.otp }}
 
       - name: Cache dependencies and _build
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: |
             deps
@@ -42,11 +70,14 @@ jobs:
 
       - name: Check code formatting
         run: mix format --check-formatted
-        if: matrix.elixir == '1.17.0' && matrix.otp == '26.2'
+        if: matrix.lint
+
+      - name: Check for retired dependencies
+        run: mix hex.audit
+        if: matrix.lint
 
       - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors
 
       - name: Run test suite
         run: mix test
-

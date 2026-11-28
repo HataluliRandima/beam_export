@@ -5,6 +5,24 @@ All notable changes to `beam_export` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `:bom` option for every export function: start the output with a UTF-8 byte order
+  mark so Excel opens non-ASCII text correctly. Off by default. The BOM is counted
+  in `:bytes` but not in `:rows`, and is emitted as its own chunk (with `rows: 0`
+  in `[:beam_export, :export, :chunk]` telemetry).
+
+### Changed
+
+- The test suite also runs against PostgreSQL (`BEAM_EXPORT_TEST_DB=postgres`), and
+  CI tests PostgreSQL plus Elixir 1.15 to 1.19 on OTP 25 to 28.
+- Development lock file updated to patched `db_connection` and `plug` releases
+  (security advisories EEF-CVE-2026-133555 and EEF-CVE-2026-120287). Library
+  requirements are unchanged; applications should update these dependencies in
+  their own lock files.
+
 ## [0.1.0] - 2026-11-07
 
 First public release.

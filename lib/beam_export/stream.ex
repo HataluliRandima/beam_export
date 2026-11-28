@@ -19,9 +19,15 @@ defmodule BeamExport.Stream do
 
   @default_chunk_size 500
 
+  # UTF-8 byte order mark. Excel needs it to read a CSV file as UTF-8.
+  @utf8_bom <<0xEF, 0xBB, 0xBF>>
+
   @doc """
   Builds a stream of `{:chunk, row_count, iodata}` tuples. `row_count` counts
   logical rows (records), so it stays exact when fields contain line breaks.
+
+  With `bom: true` the first chunk is the UTF-8 byte order mark, with a
+  `row_count` of 0. It is emitted even when the export has no rows.
   """
   @spec build_with_counts(Enumerable.t() | {module(), Ecto.Queryable.t()}, keyword()) ::
           Enumerable.t()
@@ -58,13 +64,18 @@ defmodule BeamExport.Stream do
       |> Stream.chunk_every(chunk_size)
       |> Stream.map(fn rows -> {:chunk, length(rows), rows} end)
 
-    case headers do
-      headers when headers in [nil, []] ->
-        data_stream
+    prefix =
+      case headers do
+        headers when headers in [nil, []] -> []
+        headers -> [{:chunk, 1, encode_header(headers, ctx)}]
+      end
 
-      headers ->
-        header_chunk = encode_header(headers, ctx)
-        Stream.concat([{:chunk, 1, header_chunk}], data_stream)
+    prefix =
+      if Keyword.get(opts, :bom, false), do: [{:chunk, 0, @utf8_bom} | prefix], else: prefix
+
+    case prefix do
+      [] -> data_stream
+      prefix -> Stream.concat(prefix, data_stream)
     end
   end
 

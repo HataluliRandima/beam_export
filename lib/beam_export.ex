@@ -61,6 +61,11 @@ defmodule BeamExport do
       See "Security".
     * `:include_record_in_errors` - include record contents in `BeamExport.MappingError`.
       Default `false`. Never affects telemetry, which is always redacted.
+    * `:bom` - start the output with a UTF-8 byte order mark (`EF BB BF`). Default
+      `false`. Excel needs it to open UTF-8 CSV files with non-ASCII text (accents,
+      CJK, emoji) correctly when double-clicked; most other programs do not need it,
+      and some treat it as part of the first header. Counted in `:bytes`, not in
+      `:rows`.
 
   Ecto sources:
 
