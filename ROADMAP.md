@@ -14,7 +14,7 @@ v0.1.0 (released)        v0.2.0                   v0.3.0                   v0.4.
 ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐
 │ • CSV core         │   │ • Postgres in CI   │   │ • Format behaviour │   │ • Destination      │
 │ • Ecto cursors     │──>│ • Dialyzer, Credo  │──>│ • NDJSON           │──>│   behaviour        │
-│ • Plug staged /    │   │ • :bom, :columns   │   │ • Streaming XLSX   │   │ • S3-compatible    │
+│ • Plug staged /    │   │ • :bom, :columns   │   │ • XLSX (exceed)    │   │ • S3-compatible    │
 │   chunked          │   │ • Telemetry gaps   │   │ • MySQL in CI      │   │   multipart sink   │
 │ • Hardened defaults│   │ • data_rows, guards│   │ • rows w/o header  │   │   (S3, R2, MinIO)  │
 │                    │   │ • HexDocs guides   │   │                    │   │                    │
@@ -61,9 +61,9 @@ MySQL in CI moved to v0.3.0.
 
 ## v0.3.0: Formats
 
-Formats come before object storage: streaming XLSX has no workaround today, while
-S3 already works by writing with `to_file/3` and uploading the file (see the Oban
-guide). Formats also need no new dependencies.
+Formats come before object storage: Excel exports from large Ecto queries have no
+good path today, while S3 already works by writing with `to_file/3` and uploading
+the file (see the Oban guide).
 
 ### Also in this release
 
@@ -74,17 +74,58 @@ guide). Formats also need no new dependencies.
 
 ### Goal
 
-Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour.
+Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour, reusing
+everything around the encoder: Ecto cursors and connection release, staged and
+chunked downloads, `:columns`, limits, telemetry, atomic files and redacted errors.
 
 - **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Use
   the built-in `JSON` module on Elixir 1.18+ with Jason as an optional fallback.
-- **Streaming XLSX.** The most requested export format in business applications,
-  and common Elixir libraries build the whole workbook in memory. A streaming
-  writer with bounded memory sets BeamExport apart.
+- **XLSX via [`exceed`](https://hex.pm/packages/exceed)** (optional dependency,
+  like `:plug` and `:ecto`).
+
+### XLSX: build on exceed, do not write our own
+
+A survey of Hex (November 2026) found that bounded-memory XLSX writing already
+exists: `exceed` (MIT, pure Elixir, depends on `xml_stream` and `zstream`) takes rows
+as any enumerable and returns the workbook as a stream of iodata. It writes text as
+inline strings, so there is no shared-strings table growing with the export. A
+streaming encoder alone would therefore not set BeamExport apart; Excel exports from
+Ecto that do not hold database connections for slow clients would.
+
+Other options considered:
+
+| Package | Why not |
+|---|---|
+| `elixlsx` | Builds the whole workbook in memory. |
+| `xlsx_writer` 0.11.0 | Rust NIF; its streaming API is only in an unreleased fork, and it writes to a file path only. |
+| `xlsx_stream` | Low level (requires knowing SpreadsheetML); last released January 2023. |
+| `elixlsx_writer` | Its own benchmark shows almost no memory saving over `elixlsx`. |
+
+Before committing to `exceed`:
+
+- [ ] **Benchmark** memory and throughput on 1M+ rows. Its README reports 30 to 40%
+  of the speed of in-memory writers; decide whether that is acceptable.
+- [ ] **Value mapping.** Check how it writes `nil`, `Decimal`, dates and times, and
+  keep BeamExport's rule of rejecting values without a faithful form.
+- [ ] **Formula injection.** Confirm that text cells are never evaluated as formulas,
+  so `:sanitize_formulas` can be a no-op for XLSX instead of altering data.
+- [ ] **Options.** `:separator`, `:line_terminator`, `:bom` and `:compress` do not
+  apply to XLSX (it is already a zip); reject them instead of ignoring them.
+- [ ] **Fallback.** If `exceed` falls short, write a minimal streaming writer on
+  `:zlib` with inline strings, the same approach.
 
 ### Proposed API
 
 ```elixir
+# Format chosen from the extension, or with format: :xlsx / :ndjson
+BeamExport.to_file({MyApp.Repo, query}, "exports/users.xlsx",
+  columns: [{"ID", :id}, {"Email", :email}, {"Signed up", :inserted_at}]
+)
+
+BeamExport.Plug.send_staged_export(conn, "users.xlsx", {MyApp.Repo, query},
+  columns: [{"ID", :id}, {"Email", :email}]
+)
+
 BeamExport.to_file({MyApp.Repo, query}, "exports/events.ndjson.gz",
   format: :ndjson,
   mapper: fn e -> %{id: e.id, type: e.type} end
