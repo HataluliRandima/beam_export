@@ -12,12 +12,12 @@ out in the [changelog](CHANGELOG.md).
 ```text
 v0.1.0 (released)        v0.2.0                   v0.3.0                   v0.4.0
 ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐
-│ • CSV core         │   │ • Postgres in CI   │   │ • Destination      │   │ • Format behaviour │
-│ • Ecto cursors     │──>│ • Dialyzer, Credo  │──>│   behaviour        │──>│ • NDJSON           │
-│ • Plug staged /    │   │ • :bom, :columns   │   │ • S3-compatible    │   │ • Streaming XLSX   │
-│   chunked          │   │ • Telemetry gaps   │   │   multipart sink   │   │                    │
-│ • Hardened defaults│   │ • data_rows, guards│   │   (S3, R2, MinIO)  │   │                    │
-│                    │   │ • HexDocs guides   │   │ • MySQL in CI      │   │                    │
+│ • CSV core         │   │ • Postgres in CI   │   │ • Format behaviour │   │ • Destination      │
+│ • Ecto cursors     │──>│ • Dialyzer, Credo  │──>│ • NDJSON           │──>│   behaviour        │
+│ • Plug staged /    │   │ • :bom, :columns   │   │ • Streaming XLSX   │   │ • S3-compatible    │
+│   chunked          │   │ • Telemetry gaps   │   │ • MySQL in CI      │   │   multipart sink   │
+│ • Hardened defaults│   │ • data_rows, guards│   │ • rows w/o header  │   │   (S3, R2, MinIO)  │
+│                    │   │ • HexDocs guides   │   │                    │   │                    │
 └────────────────────┘   └────────────────────┘   └────────────────────┘   └────────────────────┘
 ```
 
@@ -59,7 +59,11 @@ MySQL in CI moved to v0.3.0.
 
 ---
 
-## v0.3.0: Destinations and S3-compatible storage
+## v0.3.0: Formats
+
+Formats come before object storage: streaming XLSX has no workaround today, while
+S3 already works by writing with `to_file/3` and uploading the file (see the Oban
+guide). Formats also need no new dependencies.
 
 ### Also in this release
 
@@ -67,6 +71,29 @@ MySQL in CI moved to v0.3.0.
   SQLite and PostgreSQL.
 - [ ] **`meta.rows` excludes the header row** (breaking, deprecated in v0.2.0). Use
   `meta.data_rows` in the meantime.
+
+### Goal
+
+Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour.
+
+- **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Use
+  the built-in `JSON` module on Elixir 1.18+ with Jason as an optional fallback.
+- **Streaming XLSX.** The most requested export format in business applications,
+  and common Elixir libraries build the whole workbook in memory. A streaming
+  writer with bounded memory sets BeamExport apart.
+
+### Proposed API
+
+```elixir
+BeamExport.to_file({MyApp.Repo, query}, "exports/events.ndjson.gz",
+  format: :ndjson,
+  mapper: fn e -> %{id: e.id, type: e.type} end
+)
+```
+
+---
+
+## v0.4.0: Destinations and S3-compatible storage
 
 ### Goal
 
@@ -103,29 +130,6 @@ DB cursor ──> CSV / gzip iodata ──> 5 MB part buffer ──> multipart u
     compress: :gzip,
     columns: [{"ID", :id}, {"Email", :email}]
   )
-```
-
----
-
-## v0.4.0: Formats
-
-### Goal
-
-Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour.
-
-- **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Use
-  the built-in `JSON` module on Elixir 1.18+ with Jason as an optional fallback.
-- **Streaming XLSX.** The most requested export format in business applications,
-  and common Elixir libraries build the whole workbook in memory. A streaming
-  writer with bounded memory sets BeamExport apart.
-
-### Proposed API
-
-```elixir
-BeamExport.to_file({MyApp.Repo, query}, "exports/events.ndjson.gz",
-  format: :ndjson,
-  mapper: fn e -> %{id: e.id, type: e.type} end
-)
 ```
 
 ---
