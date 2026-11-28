@@ -4,30 +4,35 @@ defmodule BeamExport.Test.DB do
   #
   #   mix test                                   # SQLite (default)
   #   BEAM_EXPORT_TEST_DB=postgres mix test      # PostgreSQL
+  #   BEAM_EXPORT_TEST_DB=mysql mix test         # MySQL / MariaDB
   #
-  # PostgreSQL connection settings come from DATABASE_URL (default:
-  # postgres://postgres:postgres@localhost:5432). The adapter is a compile-time
+  # Server connection settings come from DATABASE_URL (defaults:
+  # postgres://postgres:postgres@localhost:5432 and
+  # mysql://root:mysql@localhost:3306). The adapter is a compile-time
   # choice, so this module asks Mix to recompile it (and the repos that depend on
   # it) whenever the environment variable changes.
 
   @db System.get_env("BEAM_EXPORT_TEST_DB", "sqlite")
 
-  unless @db in ["sqlite", "postgres"] do
-    raise "BEAM_EXPORT_TEST_DB must be \"sqlite\" or \"postgres\", got: #{inspect(@db)}"
+  unless @db in ["sqlite", "postgres", "mysql"] do
+    raise "BEAM_EXPORT_TEST_DB must be sqlite, postgres or mysql, got: #{inspect(@db)}"
   end
 
   def __mix_recompile__?, do: System.get_env("BEAM_EXPORT_TEST_DB", "sqlite") != @db
 
-  @doc "The database name: \"sqlite\" or \"postgres\"."
+  @doc "The database name: \"sqlite\", \"postgres\" or \"mysql\"."
   def name, do: @db
 
   def postgres?, do: @db == "postgres"
+  def mysql?, do: @db == "mysql"
+  def sqlite?, do: @db == "sqlite"
 
   @doc "The Ecto adapter for the selected database."
   def adapter do
     case @db do
       "sqlite" -> Ecto.Adapters.SQLite3
       "postgres" -> Ecto.Adapters.Postgres
+      "mysql" -> Ecto.Adapters.MyXQL
     end
   end
 
@@ -42,8 +47,13 @@ defmodule BeamExport.Test.DB do
         "sqlite" ->
           [database: Path.join(System.tmp_dir!(), "#{prefix}_#{id}.db"), journal_mode: :wal]
 
-        "postgres" ->
-          url = System.get_env("DATABASE_URL", "postgres://postgres:postgres@localhost:5432")
+        server ->
+          default =
+            if server == "postgres",
+              do: "postgres://postgres:postgres@localhost:5432",
+              else: "mysql://root:mysql@localhost:3306"
+
+          url = System.get_env("DATABASE_URL", default)
 
           (String.trim_trailing(url, "/") <> "/#{prefix}_#{id}")
           |> Ecto.Repo.Supervisor.parse_url()
@@ -63,8 +73,8 @@ defmodule BeamExport.Test.DB do
         :ok = Exqlite.Sqlite3.execute(conn, "PRAGMA journal_mode=WAL")
         :ok = Exqlite.Sqlite3.close(conn)
 
-      "postgres" ->
-        case Ecto.Adapters.Postgres.storage_up(config) do
+      _server ->
+        case adapter().storage_up(config) do
           :ok -> :ok
           {:error, reason} -> raise "could not create test database: #{inspect(reason)}"
         end
@@ -80,6 +90,9 @@ defmodule BeamExport.Test.DB do
       "postgres" ->
         # force_drop disconnects sessions a crashed test may have left behind.
         Ecto.Adapters.Postgres.storage_down(Keyword.put(config, :force_drop, true))
+
+      "mysql" ->
+        Ecto.Adapters.MyXQL.storage_down(config)
     end
 
     :ok

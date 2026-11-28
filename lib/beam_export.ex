@@ -1,14 +1,29 @@
 defmodule BeamExport do
   @moduledoc """
-  Memory-bounded CSV exports from Ecto queries and enumerables.
+  Memory-bounded CSV, Excel (XLSX) and NDJSON exports from Ecto queries and
+  enumerables.
 
-  BeamExport streams records through a lazy pipeline (`source -> rows -> CSV chunks`)
-  so memory stays proportional to `:chunk_size` rather than to the size of the export.
+  BeamExport streams records through a lazy pipeline (`source -> rows -> chunks`) so
+  memory stays bounded rather than growing with the size of the export.
 
     * `to_file/3` writes a file atomically (temporary file, sync, rename).
     * `to_iodata/2` collects a small export in memory.
-    * `to_stream/2` returns a lazy stream of CSV `iodata` chunks.
+    * `to_stream/2` returns a lazy stream of `iodata` chunks.
     * `BeamExport.Plug` serves downloads from Plug/Phoenix.
+
+  ## Formats
+
+    * `:csv` (default) - RFC 4180 CSV.
+    * `:xlsx` - an Excel workbook with one worksheet, written as a stream by the
+      optional [`exceed`](https://hex.pm/packages/exceed) dependency. Needs
+      `:headers` or `:columns`. Numbers, booleans and dates become real Excel values;
+      text is never evaluated as a formula.
+    * `:ndjson` - newline-delimited JSON: one object per record, keyed by the column
+      titles (an array per record without titles). No header line.
+
+  The format is the `:format` option, or else follows the extension of the file path
+  (`to_file/3`) or download filename (`BeamExport.Plug`): `.xlsx`, `.ndjson` or
+  `.jsonl`, optionally followed by `.gz`. Anything else is CSV.
 
   ## Sources
 
@@ -49,19 +64,25 @@ defmodule BeamExport do
 
   ## Values
 
-  | Value | CSV text |
-  |---|---|
-  | `nil` | empty field |
-  | strings, atoms | as-is (formula-sanitized, see below) |
-  | integers | decimal digits |
-  | floats | shortest exact form: `0.1`, `1.0e-12` (`Float.to_string/1`) |
-  | `Decimal` | plain notation, never scientific: `1000`, `-0.00012` |
-  | `Date`, `Time`, `NaiveDateTime`, `DateTime` | ISO 8601 |
-  | booleans | `true` / `false` |
-  | other structs implementing `String.Chars` | `to_string/1` |
+  | Value | CSV | NDJSON | XLSX |
+  |---|---|---|---|
+  | `nil` | empty field | `null` | empty cell |
+  | strings, atoms | as-is (formula-sanitized, see below) | string | text |
+  | integers | decimal digits | number | number |
+  | floats | shortest exact form: `0.1`, `1.0e-12` | number | number |
+  | `Decimal` | plain notation: `1000`, `-0.00012` | string, plain notation | number (double precision) |
+  | `Date`, `NaiveDateTime` | ISO 8601 | ISO 8601 string | Excel date (seconds precision) |
+  | `DateTime` | ISO 8601 | ISO 8601 string | Excel date; must be in UTC |
+  | `Time` | ISO 8601 | ISO 8601 string | ISO 8601 text |
+  | booleans | `true` / `false` | boolean | boolean |
+  | other structs implementing `String.Chars` | `to_string/1` | string | text |
+  | lists, maps | error | nested JSON (atom or string keys) | error |
 
-  Lists, maps, tuples and other terms raise `BeamExport.EncodeError`: convert them
-  explicitly in your `:mapper` (for example with `Enum.join/2` or a JSON encoder).
+  Values marked "error", tuples and other terms raise `BeamExport.EncodeError`:
+  convert them explicitly in your `:mapper` (for example with `Enum.join/2`).
+  NDJSON and XLSX require valid UTF-8 text. XLSX also rejects control characters
+  (other than TAB, LF and CR), text longer than 32,767 characters and more than
+  1,048,575 records, because Excel cannot open such files.
 
   ## Options
 
@@ -69,6 +90,8 @@ defmodule BeamExport do
 
   Common to every function:
 
+    * `:format` - `:csv`, `:ndjson` or `:xlsx`. Default: from the file extension (see
+      "Formats"), otherwise `:csv`.
     * `:headers` - list of column titles (strings or atoms) written as the first row.
       Also selects the keys read from map/struct records when no `:mapper` is given.
     * `:mapper` - `fn record -> [field, ...] end`.
@@ -76,20 +99,30 @@ defmodule BeamExport do
       `:headers` and `:mapper`, and cannot be combined with them. See "Records".
     * `:max_export_rows` - fail with `BeamExport.LimitError` when the source has more
       than this many records (the header row is not counted). Default: no limit.
-    * `:max_export_bytes` - fail with `BeamExport.LimitError` when the CSV output
-      (before compression) would exceed this many bytes. Default: no limit.
-    * `:chunk_size` - rows per emitted chunk (and per file write). Default `500`.
+    * `:max_export_bytes` - fail with `BeamExport.LimitError` when the output (before
+      gzip compression) would exceed this many bytes. Default: no limit.
+    * `:chunk_size` - rows per emitted chunk (and per file write) for CSV and NDJSON.
+      Default `500`.
+    * `:include_record_in_errors` - include record contents in `BeamExport.MappingError`.
+      Default `false`. Never affects telemetry, which is always redacted.
+
+  CSV only (raise `ArgumentError` when set to a non-default value for another format):
+
     * `:separator` - field separator. Default `","`. Must not contain `"`, CR or LF.
     * `:line_terminator` - `"\\r\\n"` (default, RFC 4180) or `"\\n"`.
     * `:sanitize_formulas` - neutralize spreadsheet formula injection. Default `true`.
-      See "Security".
-    * `:include_record_in_errors` - include record contents in `BeamExport.MappingError`.
-      Default `false`. Never affects telemetry, which is always redacted.
+      See "Security". Has no effect on other formats: XLSX text cells are never
+      evaluated, and NDJSON is not opened by spreadsheets.
     * `:bom` - start the output with a UTF-8 byte order mark (`EF BB BF`). Default
       `false`. Excel needs it to open UTF-8 CSV files with non-ASCII text (accents,
       CJK, emoji) correctly when double-clicked; most other programs do not need it,
       and some treat it as part of the first header. Counted in `:bytes`, not in
       `:rows`.
+
+  XLSX only:
+
+    * `:sheet_name` - the worksheet name. Default `"Sheet1"`. 1 to 31 characters,
+      without `[ ] : * ? / \\` and not starting or ending with `'`.
 
   Ecto sources:
 
@@ -111,7 +144,8 @@ defmodule BeamExport do
       written in place: a failure after the target was opened leaves no partial
       file, but the previous contents are lost.
     * `:compress` - `true` or `:gzip` to gzip the output; `false` to never compress.
-      By default, compression is enabled when the path ends in `.gz`.
+      By default, compression is enabled when the path ends in `.gz`. Not allowed
+      for XLSX, which is already compressed.
     * `:file_mode` - permissions of the file created by the export. Default `0o600`
       (owner read/write only). An existing file written with `atomic: false` keeps
       its permissions.
@@ -123,7 +157,7 @@ defmodule BeamExport do
 
     * `BeamExport.MappingError` - the mapper (or a `:columns` function) raised, or the
       mapper returned a non-list.
-    * `BeamExport.EncodeError` - a record or value has no faithful CSV form.
+    * `BeamExport.EncodeError` - a record or value has no faithful form in the format.
     * `BeamExport.PreloadError` - the query has preloads.
     * `BeamExport.TimeoutError` - an Ecto stream stopped making progress.
     * `BeamExport.LimitError` - the export exceeded `:max_export_rows` or
@@ -177,8 +211,9 @@ defmodule BeamExport do
   alias BeamExport.Telemetry
 
   @doc """
-  Returns a lazy stream of CSV `iodata` chunks (one per `:chunk_size` rows, plus
-  one for the header row).
+  Returns a lazy stream of `iodata` chunks: for CSV and NDJSON one per `:chunk_size`
+  rows (plus one for a CSV header row); for XLSX, pieces of the workbook (a zip
+  file). The format is `:format`, `:csv` by default.
 
   Nothing runs until the stream is consumed. Errors are raised during consumption.
 
@@ -206,8 +241,8 @@ defmodule BeamExport do
   Returns `{:ok, meta}` where `meta` contains:
 
     * `:path` - the target path
-    * `:rows` - rows written, **including the header row**
-    * `:data_rows` - rows written, not counting the header row
+    * `:rows` - records written, not counting the header row
+    * `:data_rows` - the same as `:rows` (kept for compatibility with v0.2)
     * `:bytes` - bytes written to disk (compressed size when gzipped)
     * `:compressed` - whether the file is gzip-compressed
     * `:duration` - in `:native` time units (`System.convert_time_unit/3`)
@@ -242,8 +277,8 @@ defmodule BeamExport do
   attachments). Use `to_file/3` or `to_stream/2` for large ones.
 
   Returns `{:ok, iodata, %{rows: rows, data_rows: data_rows, bytes: bytes,
-  duration: duration}}`, where `rows` includes the header row, `data_rows` does not,
-  and `duration` is in `:native` time units, or
+  duration: duration}}`, where `rows` counts records (not the header row),
+  `data_rows` equals `rows`, and `duration` is in `:native` time units, or
   `{:error, exception}` (see "Return values and errors").
 
   Ecto sources run in a transaction owned by the calling process.
@@ -272,7 +307,7 @@ defmodule BeamExport do
       {:ok, {iodata, rows, bytes}} ->
         meta = %{
           rows: rows,
-          data_rows: rows - ExportStream.header_rows(opts),
+          data_rows: rows,
           bytes: bytes,
           duration: System.monotonic_time() - start_time
         }

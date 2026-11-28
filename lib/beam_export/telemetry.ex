@@ -11,13 +11,16 @@ defmodule BeamExport.Telemetry do
   | `BeamExport.to_stream/2` | `:stream` |
   | `BeamExport.Plug.send_chunked_export/4` | `:chunked` |
 
+  `format` is `:csv`, `:ndjson` or `:xlsx`. For XLSX, `:chunk` events carry pieces of
+  the zip file, so their `rows` can be 0 while the writer buffers.
+
   Handlers run synchronously in the process performing the export (for streams, the
   process consuming the stream). Streams emit `:start` when consumption begins, not
   when `to_stream/2` is called.
 
     * `[:beam_export, :export, :start]` - an export begins (after option validation).
       * Measurements: `%{system_time: integer()}`
-      * Metadata: `%{destination: destination, format: :csv}`
+      * Metadata: `%{destination: destination, format: format}`
     * `[:beam_export, :export, :chunk]` - a chunk was written (`:file`) or handed to
       the consumer (`:stream`, `:chunked`). Not emitted for `:iodata`.
       * Measurements: `%{rows: integer(), bytes: integer()}` - `bytes` are uncompressed
@@ -25,10 +28,11 @@ defmodule BeamExport.Telemetry do
     * `[:beam_export, :export, :stop]` - the export ended without an error.
       * Measurements: `%{duration: integer(), rows: integer(), data_rows: integer(),
         bytes: integer()}`. `duration` is in `:native` time units (convert with
-        `System.convert_time_unit/3`), `rows` includes the header row, `data_rows`
-        does not, and `bytes` is the size on disk for `:file` (compressed size for
-        gzip files), otherwise the bytes produced.
-      * Metadata: `%{destination: destination, format: :csv, halted: boolean()}`.
+        `System.convert_time_unit/3`), `rows` counts records (not the header row),
+        `data_rows` equals `rows` (kept for compatibility with v0.2), and `bytes` is
+        the size on disk for `:file` (compressed size for gzip files), otherwise the
+        bytes produced.
+      * Metadata: `%{destination: destination, format: format, halted: boolean()}`.
         `halted` is `true` when the consumer stopped a stream before its end (for
         example `Enum.take/2`, or a client that disconnected from a chunked
         download): the export is then incomplete. It is always `false` for `:file`
@@ -36,7 +40,7 @@ defmodule BeamExport.Telemetry do
     * `[:beam_export, :export, :exception]` - the export failed.
       * Measurements: `%{duration: integer()}` (`:native` time units)
       * Metadata: `%{destination: destination, kind: :error | :exit | :throw,
-        reason: term(), stacktrace: list(), format: :csv}`. `reason` is an exception
+        reason: term(), stacktrace: list(), format: format}`. `reason` is an exception
         when `kind` is `:error`.
 
   Exception metadata never contains record contents: `BeamExport.MappingError`s are

@@ -56,6 +56,24 @@ usual 500 page. The original error is in `error.reason`.
 * **Formula sanitization** is on by default: text such as `=HYPERLINK(...)` is
   prefixed with `'` so spreadsheets display it instead of evaluating it.
 
+## Excel downloads
+
+Name the download `.xlsx` and add the optional `{:exceed, "~> 0.7"}` dependency:
+
+```elixir
+BeamExport.Plug.send_staged_export(conn, "users.xlsx", {MyApp.Repo, query},
+  columns: [{"ID", :id}, {"Name", :name}, {"Signed up", :inserted_at}],
+  sheet_name: "Users",
+  max_export_rows: 100_000
+)
+```
+
+Users get a real workbook: numbers, booleans and dates are typed cells, and text is
+never evaluated as a formula. XLSX is about 3 to 4 times slower to write than CSV,
+so keep `:max_export_rows` modest for request-time downloads and move bigger
+workbooks to a background job. `bom:` and `:separator` are CSV options and raise if
+given here.
+
 ## Handling failures yourself
 
 To show a friendly message instead of a 500, rescue `BeamExport.ExportError`:

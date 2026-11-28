@@ -118,7 +118,7 @@ defmodule BeamExport.CSV.CorrectnessTest do
       insert_users(3)
       query = from(u in User, select: {u.id, u.name}, order_by: u.id)
 
-      assert {:ok, iodata, %{rows: 4}} =
+      assert {:ok, iodata, %{rows: 3}} =
                BeamExport.to_iodata({Repo, query}, headers: ["ID", "Name"])
 
       # IDs are read back rather than assumed: PostgreSQL sequences are not reset
@@ -270,7 +270,7 @@ defmodule BeamExport.CSV.CorrectnessTest do
     property "row counts are logical, whatever the field contents" do
       check all(rows <- rows_gen()) do
         {:ok, _iodata, meta} = BeamExport.to_iodata(rows, headers: ["a", "b", "c"])
-        assert meta.rows == length(rows) + 1
+        assert meta.rows == length(rows)
       end
     end
   end

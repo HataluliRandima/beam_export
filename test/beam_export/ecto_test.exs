@@ -36,7 +36,7 @@ defmodule BeamExport.EctoTest do
     test ":columns reads Ecto schema structs" do
       query = from(u in User, where: u.role == "admin", order_by: u.id, limit: 2)
 
-      assert {:ok, iodata, %{rows: 3}} =
+      assert {:ok, iodata, %{rows: 2}} =
                BeamExport.to_iodata({Repo, query},
                  columns: [
                    {"Name", :name},
@@ -49,6 +49,37 @@ defmodule BeamExport.EctoTest do
       assert IO.iodata_to_binary(iodata) ==
                "Name,Email Address,Admin?\r\n" <>
                  "User 2,user2@example.com,true\r\nUser 4,user4@example.com,true\r\n"
+    end
+
+    test "exports a query to XLSX and NDJSON" do
+      query = from(u in User, where: u.role == "admin", order_by: u.id, limit: 3)
+      columns = [{"Name", :name}, {"Email", :email}, {"Joined", :inserted_at}]
+      path = Path.join(System.tmp_dir!(), "ecto_#{System.unique_integer([:positive])}.xlsx")
+      on_exit(fn -> File.rm(path) end)
+
+      assert {:ok, %{rows: 3}} =
+               BeamExport.to_file({Repo, query}, path, columns: columns, max_rows: 2)
+
+      {:ok, package} = XlsxReader.open(path)
+
+      assert {:ok, [["Name", "Email", "Joined"], ["User 2", "user2@example.com", joined] | _]} =
+               XlsxReader.sheet(package, "Sheet1")
+
+      assert joined == ~N[2026-01-01 00:00:00]
+
+      assert {:ok, ndjson, %{rows: 3}} =
+               BeamExport.to_iodata({Repo, query}, format: :ndjson, columns: columns)
+
+      assert ndjson
+             |> IO.iodata_to_binary()
+             |> String.split("\n", trim: true)
+             |> hd()
+             |> Jason.decode!() ==
+               %{
+                 "Name" => "User 2",
+                 "Email" => "user2@example.com",
+                 "Joined" => "2026-01-01T00:00:00"
+               }
     end
 
     test "streams filtered query" do

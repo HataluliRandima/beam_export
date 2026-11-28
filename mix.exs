@@ -8,7 +8,7 @@ defmodule BeamExport.MixProject do
     [
       app: :beam_export,
       version: @version,
-      elixir: "~> 1.15",
+      elixir: "~> 1.17",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       package: package(),
@@ -51,11 +51,17 @@ defmodule BeamExport.MixProject do
       # sandbox in users' test suites; declared so that it compiles first.
       {:ecto_sql, "~> 3.10", optional: true},
       {:plug, "~> 1.14", optional: true},
+      # XLSX exports (format: :xlsx).
+      {:exceed, "~> 0.7", optional: true},
 
       # Test and Dev dependencies
       {:nimble_csv, "~> 1.2", only: :test},
+      # Read NDJSON and XLSX output back in tests.
+      {:jason, "~> 1.4", only: [:dev, :test]},
+      {:xlsx_reader, "~> 0.8", only: :test},
       {:ecto_sqlite3, "~> 0.15", only: [:dev, :test]},
       {:postgrex, "~> 0.19", only: :test},
+      {:myxql, "~> 0.7", only: :test},
       {:benchee, "~> 1.0", only: [:dev, :test]},
       {:stream_data, "~> 1.0", only: [:dev, :test]},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
@@ -66,9 +72,9 @@ defmodule BeamExport.MixProject do
   end
 
   defp description do
-    "Memory-bounded CSV exports from Ecto queries and enumerables to files, " <>
-      "iodata and Plug/Phoenix downloads, without holding database connections " <>
-      "for slow clients."
+    "Memory-bounded CSV, Excel (XLSX) and NDJSON exports from Ecto queries and " <>
+      "enumerables to files, iodata and Plug/Phoenix downloads, without holding " <>
+      "database connections for slow clients."
   end
 
   defp package do

@@ -138,6 +138,11 @@ defmodule BeamExport.EncodeError do
         of the struct.
       * `{:no_matching_columns, keys}` - none of the `:columns` keys is a key of the map.
       * `{:not_a_map, type}` - `:columns` reads keys, but the record is not a map or struct.
+      * `{:invalid_text, description}` - text that the format cannot store (NDJSON
+        and XLSX: invalid UTF-8; XLSX: control characters or more than 32,767
+        characters).
+      * `{:wrong_field_count, expected, actual}` - NDJSON: a record has a different
+        number of fields than there are column titles.
     * `:row` - 1-based data row (header row not counted), or `nil` for the header row.
     * `:column` - 1-based column, when known.
   """
@@ -149,7 +154,7 @@ defmodule BeamExport.EncodeError do
   end
 
   defp describe({:unsupported_value, type}, row, column) do
-    "cannot encode a #{type} value#{location(row, column)} as a CSV field. " <> hint(type)
+    "cannot encode a #{type} value#{location(row, column)} as a field. " <> hint(type)
   end
 
   defp describe({:invalid_row, type}, row, _column) do
@@ -186,6 +191,16 @@ defmodule BeamExport.EncodeError do
       "(atom keys such as :id and string keys such as \"id\" are different)"
   end
 
+  defp describe({:invalid_text, description}, row, column) do
+    "text#{location(row, column)} contains #{description}, which this format cannot " <>
+      "store. Clean it up in your :mapper or :columns function"
+  end
+
+  defp describe({:wrong_field_count, expected, actual}, row, _column) do
+    "data row #{row} has #{actual} fields, but there are #{expected} column titles. " <>
+      "Every record needs one value per title"
+  end
+
   defp describe({:not_a_map, type}, row, _column) do
     "data row #{row} is a #{type}, but :columns reads keys from maps and structs. " <>
       "Use functions as accessors, for example {\"ID\", &elem(&1, 0)}, or a :mapper"
@@ -201,6 +216,11 @@ defmodule BeamExport.EncodeError do
 
   defp hint("map"),
     do: "Convert it in your :mapper, for example with a JSON encoder"
+
+  defp hint("DateTime in time zone " <> _),
+    do:
+      "Excel has no time zones: convert it to UTC (DateTime.shift_zone/2) or to the " <>
+        "NaiveDateTime you want displayed in your :mapper or :columns function"
 
   defp hint(_type), do: "Convert it to a string in your :mapper"
 end
@@ -279,8 +299,9 @@ end
 
 defmodule BeamExport.LimitError do
   @moduledoc """
-  Raised (or returned) when an export exceeds `:max_export_rows` or
-  `:max_export_bytes`.
+  Raised (or returned) when an export exceeds `:max_export_rows`,
+  `:max_export_bytes`, or the 1,048,576 rows (header included) an Excel worksheet
+  can hold.
 
   The export fails instead of being cut short, so a truncated file is never reported
   as complete. `to_file/3` leaves no file behind (with the default `atomic: true`, an
@@ -289,7 +310,7 @@ defmodule BeamExport.LimitError do
 
   Fields:
 
-    * `:limit` - `:max_export_rows` or `:max_export_bytes`.
+    * `:limit` - `:max_export_rows`, `:max_export_bytes` or `:xlsx_rows`.
     * `:value` - the configured limit.
   """
   defexception [:limit, :value]
@@ -301,8 +322,13 @@ defmodule BeamExport.LimitError do
   end
 
   def message(%__MODULE__{limit: :max_export_bytes, value: value}) do
-    "the export is larger than #{value} bytes before compression " <>
-      "(max_export_bytes: #{value}). Narrow the query, or raise the limit"
+    "the export is larger than #{value} bytes (max_export_bytes: #{value}; measured " <>
+      "before gzip compression). Narrow the query, or raise the limit"
+  end
+
+  def message(%__MODULE__{limit: :xlsx_rows, value: value}) do
+    "the export has more than #{value} data rows, the most an Excel worksheet can " <>
+      "hold below its header row. Narrow the query, or export CSV instead"
   end
 end
 

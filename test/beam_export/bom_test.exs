@@ -20,7 +20,7 @@ defmodule BeamExport.BomTest do
 
     binary = IO.iodata_to_binary(iodata)
     assert binary == @bom <> "Name\r\nJosé\r\n東京\r\n"
-    assert meta.rows == 3
+    assert meta.rows == 2
     assert meta.bytes == byte_size(binary)
   end
 
@@ -48,7 +48,7 @@ defmodule BeamExport.BomTest do
 
     assert {:ok, meta} = BeamExport.to_file([["a"]], path, headers: ["h"], bom: true)
     assert File.read!(path) == @bom <> "h\r\na\r\n"
-    assert meta.rows == 2
+    assert meta.rows == 1
     assert meta.bytes == File.stat!(path).size
   end
 

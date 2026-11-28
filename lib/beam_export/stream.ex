@@ -1,8 +1,8 @@
 defmodule BeamExport.Stream do
   @moduledoc false
-  # Builds the lazy, memory-bounded CSV pipeline shared by every sink:
+  # Builds the lazy, memory-bounded pipeline shared by every sink and format:
   #
-  #   source -> records -> field lists -> encoded rows -> chunks of `:chunk_size` rows
+  #   source -> records -> field lists -> format (BeamExport.Format) -> chunks
   #
   # Records become field lists as follows:
   #
@@ -16,20 +16,13 @@ defmodule BeamExport.Stream do
   #     row matching none of the headers raises, instead of emitting blank columns
   #   * anything else raises BeamExport.EncodeError
 
-  alias BeamExport.CSV.Encoder
   alias BeamExport.{EncodeError, Errors, LimitError, MappingError, Telemetry}
-
-  @default_chunk_size 500
-
-  # UTF-8 byte order mark. Excel needs it to read a CSV file as UTF-8.
-  @utf8_bom <<0xEF, 0xBB, 0xBF>>
 
   @doc """
   Builds a stream of `{:chunk, row_count, iodata}` tuples. `row_count` counts
-  logical rows (records), so it stays exact when fields contain line breaks.
-
-  With `bom: true` the first chunk is the UTF-8 byte order mark, with a
-  `row_count` of 0. It is emitted even when the export has no rows.
+  records, so it stays exact when fields contain line breaks. The header row and
+  the byte order mark (`bom: true`) are emitted as chunks with a `row_count` of 0;
+  both are emitted even when the export has no records.
   """
   @spec build_with_counts(Enumerable.t() | {module(), Ecto.Queryable.t()}, keyword()) ::
           Enumerable.t()
@@ -37,16 +30,6 @@ defmodule BeamExport.Stream do
     source
     |> BeamExport.Ecto.rows(opts)
     |> build_enumerable_counts_stream(opts)
-  end
-
-  @doc "The number of header rows (0 or 1) an export with these options writes."
-  @spec header_rows(keyword()) :: 0 | 1
-  def header_rows(opts) do
-    case {Keyword.get(opts, :columns), Keyword.get(opts, :headers)} do
-      {[_ | _], _} -> 1
-      {_, [_ | _]} -> 1
-      _ -> 0
-    end
   end
 
   @doc "Builds a lazy stream of iodata chunks."
@@ -128,7 +111,7 @@ defmodule BeamExport.Stream do
     meta = %{
       duration: duration,
       rows: rows,
-      data_rows: max(rows - header_rows(opts), 0),
+      data_rows: rows,
       bytes: bytes
     }
 
@@ -136,34 +119,15 @@ defmodule BeamExport.Stream do
   end
 
   defp build_enumerable_counts_stream(enumerable, opts) do
-    chunk_size = Keyword.get(opts, :chunk_size, @default_chunk_size)
-    ctx = Encoder.context(opts)
     {headers, to_fields} = record_shape(opts)
+    format = BeamExport.Format.module(Keyword.get(opts, :format, :csv))
 
-    data_stream =
-      enumerable
-      |> Stream.with_index(1)
-      |> limit_rows(Keyword.get(opts, :max_export_rows))
-      |> Stream.map(fn {record, row} -> encode_record(to_fields.(record, row), row, ctx) end)
-      |> Stream.chunk_every(chunk_size)
-      |> Stream.map(fn rows -> {:chunk, length(rows), rows} end)
-
-    prefix =
-      case headers do
-        headers when headers in [nil, []] -> []
-        headers -> [{:chunk, 1, encode_header(headers, ctx)}]
-      end
-
-    prefix =
-      if Keyword.get(opts, :bom, false), do: [{:chunk, 0, @utf8_bom} | prefix], else: prefix
-
-    stream =
-      case prefix do
-        [] -> data_stream
-        prefix -> Stream.concat(prefix, data_stream)
-      end
-
-    limit_bytes(stream, Keyword.get(opts, :max_export_bytes))
+    enumerable
+    |> Stream.with_index(1)
+    |> limit_rows(Keyword.get(opts, :max_export_rows))
+    |> Stream.map(fn {record, row} -> {row, to_fields.(record, row)} end)
+    |> format.encode(headers, opts)
+    |> limit_bytes(Keyword.get(opts, :max_export_bytes))
   end
 
   # Fails on the first record past the limit, before mapping it, so at most one
@@ -190,16 +154,6 @@ defmodule BeamExport.Stream do
 
       {[chunk], total}
     end)
-  end
-
-  defp encode_header(headers, ctx) do
-    Encoder.encode_fields(headers, ctx)
-  end
-
-  defp encode_record(fields, row, ctx) do
-    Encoder.encode_fields(fields, ctx)
-  rescue
-    e in EncodeError -> reraise %{e | row: row}, __STACKTRACE__
   end
 
   ## Record -> field list

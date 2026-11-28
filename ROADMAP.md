@@ -67,19 +67,19 @@ the file (see the Oban guide).
 
 ### Also in this release
 
-- [ ] **MySQL in CI.** Run the same suite against MySQL/MariaDB (`myxql`), next to
+- [x] **MySQL in CI.** Run the same suite against MySQL/MariaDB (`myxql`), next to
   SQLite and PostgreSQL.
-- [ ] **`meta.rows` excludes the header row** (breaking, deprecated in v0.2.0). Use
+- [x] **`meta.rows` excludes the header row** (breaking, deprecated in v0.2.0). Use
   `meta.data_rows` in the meantime.
 
 ### Goal
 
-Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour, reusing
+Support formats beyond RFC 4180 CSV behind an internal format behaviour, reusing
 everything around the encoder: Ecto cursors and connection release, staged and
 chunked downloads, `:columns`, limits, telemetry, atomic files and redacted errors.
 
-- **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Use
-  the built-in `JSON` module on Elixir 1.18+ with Jason as an optional fallback.
+- **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Uses a
+  small built-in encoder (the `JSON` module needs Elixir 1.18; no new dependency).
 - **XLSX via [`exceed`](https://hex.pm/packages/exceed)** (optional dependency,
   like `:plug` and `:ecto`).
 
@@ -103,16 +103,17 @@ Other options considered:
 
 Before committing to `exceed`:
 
-- [ ] **Benchmark** memory and throughput on 1M+ rows. Its README reports 30 to 40%
-  of the speed of in-memory writers; decide whether that is acceptable.
-- [ ] **Value mapping.** Check how it writes `nil`, `Decimal`, dates and times, and
+- [x] **Benchmark** memory and throughput on 1M+ rows. Result: ~32k rows/s (about
+  3.5 times slower than CSV), memory flat at ~1 MB; BeamExport's checks add no
+  measurable cost. Accepted: XLSX is for people, CSV stays the fast path.
+- [x] **Value mapping.** Check how it writes `nil`, `Decimal`, dates and times, and
   keep BeamExport's rule of rejecting values without a faithful form.
-- [ ] **Formula injection.** Confirm that text cells are never evaluated as formulas,
+- [x] **Formula injection.** Confirm that text cells are never evaluated as formulas,
   so `:sanitize_formulas` can be a no-op for XLSX instead of altering data.
-- [ ] **Options.** `:separator`, `:line_terminator`, `:bom` and `:compress` do not
+- [x] **Options.** `:separator`, `:line_terminator`, `:bom` and `:compress` do not
   apply to XLSX (it is already a zip); reject them instead of ignoring them.
-- [ ] **Fallback.** If `exceed` falls short, write a minimal streaming writer on
-  `:zlib` with inline strings, the same approach.
+- [ ] **Fallback (not needed so far).** If `exceed` falls short, write a minimal
+  streaming writer on `:zlib` with inline strings, the same approach.
 
 ### Proposed API
 

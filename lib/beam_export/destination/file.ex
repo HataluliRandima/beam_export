@@ -19,7 +19,7 @@ defmodule BeamExport.Destination.File do
   @spec write(Enumerable.t() | {module(), Ecto.Queryable.t()}, Path.t(), keyword()) ::
           {:ok, map()} | {:error, Exception.t()}
   def write(source, target_path, opts) do
-    opts = Options.validate!(opts, :to_file)
+    opts = Options.validate!(opts, :to_file, target_path)
     # Invalid sources are programmer errors: raise, like invalid options.
     _ = BeamExport.Ecto.ecto_source?(source)
     target_path = to_string(target_path)
@@ -37,7 +37,7 @@ defmodule BeamExport.Destination.File do
       {:ok, meta} ->
         meta =
           Map.merge(meta, %{
-            data_rows: meta.rows - ExportStream.header_rows(opts),
+            data_rows: meta.rows,
             duration: System.monotonic_time() - start_time
           })
 

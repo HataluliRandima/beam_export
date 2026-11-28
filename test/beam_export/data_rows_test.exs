@@ -7,13 +7,13 @@ defmodule BeamExport.DataRowsTest do
     path
   end
 
-  test "data_rows excludes the header row; rows still includes it" do
+  test "rows and data_rows count records, not the header row" do
     rows = [[1], [2], [3]]
 
-    assert {:ok, _, %{rows: 4, data_rows: 3}} = BeamExport.to_iodata(rows, headers: ["N"])
-    assert {:ok, %{rows: 4, data_rows: 3}} = BeamExport.to_file(rows, tmp_path(), headers: ["N"])
+    assert {:ok, _, %{rows: 3, data_rows: 3}} = BeamExport.to_iodata(rows, headers: ["N"])
+    assert {:ok, %{rows: 3, data_rows: 3}} = BeamExport.to_file(rows, tmp_path(), headers: ["N"])
 
-    assert {:ok, %{rows: 4, data_rows: 3}} =
+    assert {:ok, %{rows: 3, data_rows: 3}} =
              BeamExport.to_file([%{n: 1}, %{n: 2}, %{n: 3}], tmp_path(), columns: [:n])
   end
 
@@ -22,12 +22,12 @@ defmodule BeamExport.DataRowsTest do
     assert {:ok, _, %{rows: 2, data_rows: 2}} = BeamExport.to_iodata([[1], [2]], headers: [])
   end
 
-  test "an empty export with headers has zero data rows" do
-    assert {:ok, _, %{rows: 1, data_rows: 0}} = BeamExport.to_iodata([], headers: ["N"])
+  test "an empty export with headers has zero rows" do
+    assert {:ok, _, %{rows: 0, data_rows: 0}} = BeamExport.to_iodata([], headers: ["N"])
   end
 
   test "the BOM is not a row" do
-    assert {:ok, _, %{rows: 2, data_rows: 1}} =
+    assert {:ok, _, %{rows: 1, data_rows: 1}} =
              BeamExport.to_iodata([[1]], headers: ["N"], bom: true)
   end
 end

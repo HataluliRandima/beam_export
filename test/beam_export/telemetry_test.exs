@@ -59,7 +59,7 @@ defmodule BeamExport.TelemetryTest do
                       %{destination: :file, format: :csv}}
 
       assert duration > 0
-      assert rows == 3
+      assert rows == 2
       assert total_bytes > 0
 
       File.rm(tmp_path)
@@ -71,7 +71,7 @@ defmodule BeamExport.TelemetryTest do
       assert_receive {:telemetry_event, [:beam_export, :export, :start], _,
                       %{destination: :iodata}}
 
-      assert_receive {:telemetry_event, [:beam_export, :export, :stop], %{rows: 2},
+      assert_receive {:telemetry_event, [:beam_export, :export, :stop], %{rows: 1},
                       %{destination: :iodata}}
     end
 
@@ -128,9 +128,9 @@ defmodule BeamExport.TelemetryTest do
       assert [{:start, %{system_time: _}, %{destination: :stream, format: :csv}} | rest] = events
       {chunks, [{:stop, stop, stop_meta}]} = Enum.split(rest, -1)
 
-      assert Enum.map(chunks, fn {:chunk, %{rows: rows}, _} -> rows end) == [1, 2, 2, 1]
+      assert Enum.map(chunks, fn {:chunk, %{rows: rows}, _} -> rows end) == [0, 2, 2, 1]
       assert Enum.all?(chunks, fn {:chunk, _, meta} -> meta == %{destination: :stream} end)
-      assert stop.rows == 6
+      assert stop.rows == 5
       assert stop.data_rows == 5
       assert stop.bytes == byte_size(output)
       assert stop.duration >= 0
@@ -206,7 +206,7 @@ defmodule BeamExport.TelemetryTest do
       events = drain_events()
       assert {:start, _, %{destination: :chunked}} = hd(events)
 
-      assert {:stop, %{rows: 3, bytes: bytes}, %{destination: :chunked, halted: false}} =
+      assert {:stop, %{rows: 2, bytes: bytes}, %{destination: :chunked, halted: false}} =
                List.last(events)
 
       assert bytes == byte_size(body)

@@ -11,7 +11,7 @@ db_config =
   )
 
 db_config =
-  if DB.postgres?(), do: db_config, else: Keyword.put(db_config, :busy_timeout, 10_000)
+  if DB.sqlite?(), do: Keyword.put(db_config, :busy_timeout, 10_000), else: db_config
 
 DB.create!(db_config)
 Application.put_env(:beam_export, BeamExport.Test.Repo, db_config)
@@ -25,8 +25,9 @@ Ecto.Adapters.SQL.Sandbox.mode(BeamExport.Test.Repo, :manual)
 System.at_exit(fn _status -> DB.drop(db_config) end)
 
 # Disk-full tests write to /dev/full, which only exists on Linux.
-exclude = if File.exists?("/dev/full"), do: [], else: [:requires_dev_full]
-exclude = if DB.postgres?(), do: [:sqlite_only | exclude], else: [:postgres_only | exclude]
+# Slow tests (for example a full 1,048,576-row worksheet) run with --include slow.
+exclude = if File.exists?("/dev/full"), do: [:slow], else: [:slow, :requires_dev_full]
+exclude = if DB.sqlite?(), do: [:postgres_only | exclude], else: [:sqlite_only | exclude]
 
 IO.puts("Running tests against #{DB.name()}")
 ExUnit.start(exclude: exclude)

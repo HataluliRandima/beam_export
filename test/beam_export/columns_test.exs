@@ -81,7 +81,7 @@ defmodule BeamExport.ColumnsTest do
       path = Path.join(System.tmp_dir!(), "columns_#{System.unique_integer([:positive])}.csv")
       on_exit(fn -> File.rm(path) end)
 
-      assert {:ok, %{rows: 8}} = BeamExport.to_file(rows, path, columns: [:id], chunk_size: 2)
+      assert {:ok, %{rows: 7}} = BeamExport.to_file(rows, path, columns: [:id], chunk_size: 2)
       assert File.read!(path) == streamed
       assert streamed == "id\r\n" <> Enum.map_join(1..7, &"#{&1}\r\n")
     end

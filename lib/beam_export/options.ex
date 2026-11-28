@@ -21,6 +21,8 @@ defmodule BeamExport.Options do
   @file_defaults [atomic: true, file_mode: 0o600]
 
   @common_keys [
+    :format,
+    :sheet_name,
     :headers,
     :mapper,
     :columns,
@@ -57,8 +59,8 @@ defmodule BeamExport.Options do
   Validates `opts` for the given API `kind` and returns them with defaults applied.
   Raises `ArgumentError` on unknown keys or invalid values.
   """
-  @spec validate!(term(), atom()) :: keyword()
-  def validate!(opts, kind) do
+  @spec validate!(term(), atom(), Path.t() | nil) :: keyword()
+  def validate!(opts, kind, path \\ nil) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError, "BeamExport options must be a keyword list, got: #{inspect(opts)}"
     end
@@ -78,7 +80,10 @@ defmodule BeamExport.Options do
     defaults =
       if :atomic in allowed, do: @defaults ++ @file_defaults, else: @defaults
 
-    Keyword.merge(defaults, opts)
+    opts = Keyword.merge(defaults, opts)
+    format = BeamExport.Format.resolve(opts, path)
+    BeamExport.Format.validate!(format, opts, path)
+    Keyword.put(opts, :format, format)
   end
 
   defp validate_columns_exclusive!(opts) do
@@ -124,6 +129,11 @@ defmodule BeamExport.Options do
        when key in [:max_export_rows, :max_export_bytes] and
               (value in [nil, :infinity] or (is_integer(value) and value > 0)),
        do: :ok
+
+  defp validate_value!(:format, value) when value == nil or value in [:csv, :ndjson, :xlsx],
+    do: :ok
+
+  defp validate_value!(:sheet_name, value) when is_nil(value) or is_binary(value), do: :ok
 
   defp validate_value!(:columns, nil), do: :ok
 
@@ -189,6 +199,8 @@ defmodule BeamExport.Options do
   defp expected(:headers), do: "Expected a list or nil"
   defp expected(:mapper), do: "Expected a function of arity 1 or nil"
   defp expected(:columns), do: "Expected a non-empty list or nil"
+  defp expected(:format), do: "Expected :csv, :ndjson, :xlsx or nil"
+  defp expected(:sheet_name), do: "Expected a string or nil"
 
   defp expected(key) when key in [:max_export_rows, :max_export_bytes],
     do: "Expected a positive integer, :infinity or nil"
