@@ -27,7 +27,7 @@ defmodule BeamExport.Destination.FileTest do
 
       assert File.exists?(out_path)
       assert meta.path == out_path
-      assert meta.rows == 3
+      assert meta.rows == 2
       assert meta.bytes > 0
 
       content = File.read!(out_path)
@@ -45,7 +45,7 @@ defmodule BeamExport.Destination.FileTest do
 
       assert {:ok, meta} = BeamExport.to_file([["a", "b"]], out_path, headers: ["ColA", "ColB"])
       assert File.exists?(out_path)
-      assert meta.rows == 2
+      assert meta.rows == 1
     end
 
     test "supports atomic writing and renames on success", %{tmp_dir: tmp_dir} do
@@ -61,7 +61,7 @@ defmodule BeamExport.Destination.FileTest do
                )
 
       assert File.exists?(out_path)
-      assert meta.rows == 11
+      assert meta.rows == 10
     end
 
     test "cleans up atomic temp file when export fails", %{tmp_dir: tmp_dir} do
@@ -102,7 +102,7 @@ defmodule BeamExport.Destination.FileTest do
                )
 
       assert File.exists?(out_path)
-      assert meta.rows == 21
+      assert meta.rows == 20
 
       content = File.read!(out_path)
       parsed = TestParser.parse_string(content, skip_headers: false)
@@ -122,7 +122,7 @@ defmodule BeamExport.Destination.FileTest do
 
       assert File.exists?(out_path)
       assert meta.compressed == true
-      assert meta.rows == 3
+      assert meta.rows == 2
 
       raw_bytes = File.read!(out_path)
       # Check GZIP magic bytes 0x1F, 0x8B

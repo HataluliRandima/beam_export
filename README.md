@@ -4,9 +4,10 @@
 [![HexDocs](https://img.shields.io/badge/hex-docs-blue.svg)](https://hexdocs.pm/beam_export)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Memory-bounded CSV exports for Elixir: from **Ecto queries** or **any enumerable**
-to **files**, **iodata** and **Plug/Phoenix downloads**, without holding a database
-connection for as long as a slow client takes to download.
+Memory-bounded **CSV**, **Excel (XLSX)** and **NDJSON** exports for Elixir: from
+**Ecto queries** or **any enumerable** to **files**, **iodata** and **Plug/Phoenix
+downloads**, without holding a database connection for as long as a slow client
+takes to download.
 
 ---
 
@@ -75,17 +76,18 @@ What it does for you:
 ```elixir
 def deps do
   [
-    {:beam_export, "~> 0.1.0"},
+    {:beam_export, "~> 0.3.0"},
 
     # Optional integrations:
     {:ecto, "~> 3.10"},      # Ecto sources (usually via ecto_sql and an adapter)
     {:plug, "~> 1.14"},      # BeamExport.Plug (Phoenix already includes Plug)
+    {:exceed, "~> 0.7"},     # XLSX exports
     {:decimal, "~> 2.0"}     # Decimal values (already included with Ecto)
   ]
 end
 ```
 
-Requires Elixir 1.15 or later.
+Requires Elixir 1.17 or later.
 
 ---
 
@@ -104,8 +106,9 @@ query = from(u in MyApp.Accounts.User, where: u.active, order_by: u.id)
     mapper: fn user -> [user.id, user.name, user.email, user.inserted_at] end
   )
 
-# meta => %{path: "...", rows: 50_001, bytes: 2_450_120, compressed: false, duration: ...}
-# `rows` includes the header row; `duration` is in :native time units.
+# meta => %{path: "...", rows: 50_000, data_rows: 50_000, bytes: 2_450_120,
+#          compressed: false, duration: ...}
+# `rows` counts records, not the header row; `duration` is in :native time units.
 ```
 
 Write exports somewhere private. Never under `priv/static`, which is publicly served.
@@ -133,6 +136,26 @@ the file is sent with `sendfile`. The temporary files are removed when the reque
 process exits. If the export fails, `BeamExport.ExportError` is raised before any
 response is sent (a 500 in Phoenix).
 
+### Columns
+
+`:columns` puts each header next to the value it describes, so headers and values
+cannot get out of order:
+
+```elixir
+BeamExport.to_file({MyApp.Repo, query}, "/var/app/exports/users.csv",
+  columns: [
+    :id,                                     # header "id", value user.id
+    {"Email Address", :email},               # key lookup on maps and structs
+    {"Signed Up", & &1.inserted_at},         # any function of the record
+    {"Admin?", &(&1.role == "admin")}
+  ]
+)
+```
+
+A key that is not a field of the struct raises `BeamExport.EncodeError` instead of
+exporting a blank column. Use string keys (`{"City", "city"}`) for maps with string
+keys, such as decoded JSON. `:columns` replaces `:headers` and `:mapper`.
+
 ### Without a mapper
 
 Lists and tuples are used as rows directly. Maps and structs are read by `:headers`,
@@ -146,7 +169,7 @@ BeamExport.to_file({Repo, from(u in User, select: {u.id, u.email})}, path, heade
 BeamExport.to_iodata([%{id: 1, name: "Alice"}, %{id: 2, name: "Bob"}], headers: [:id, :name])
 ```
 
-Use a `:mapper` when you want human-readable titles for struct fields. Headers such as
+Use `:columns` or a `:mapper` when you want human-readable titles for struct fields. Headers such as
 `"Email Address"` do not match any struct field, so BeamExport raises
 `BeamExport.EncodeError` instead of exporting blank columns.
 
@@ -163,6 +186,57 @@ process that holds the connection until the stream finishes. Consume the stream
 promptly: if the consumer stops asking for data for `:consumer_timeout` (default 30 s),
 the cursor is closed and `BeamExport.TimeoutError` is raised.
 
+### Excel and non-ASCII text
+
+Excel opens a double-clicked CSV file in the system's legacy encoding unless the file
+starts with a UTF-8 byte order mark, which garbles names like `José` or `東京`. Pass
+`bom: true` for files people will open in Excel:
+
+```elixir
+BeamExport.Plug.send_staged_export(conn, "users.csv", {MyApp.Repo, query},
+  bom: true,
+  headers: ["Name", "City"],
+  mapper: &[&1.name, &1.city]
+)
+```
+
+Leave it off for files read by programs: some parsers treat the BOM as part of the
+first header.
+
+### Excel (XLSX) and NDJSON
+
+The format follows the file extension (`.xlsx`, `.ndjson`, `.jsonl`; anything else is
+CSV), for files and for download filenames alike. `format: :xlsx | :ndjson | :csv`
+overrides it.
+
+```elixir
+# An Excel workbook (needs the optional {:exceed, "~> 0.7"} dependency):
+BeamExport.Plug.send_staged_export(conn, "users.xlsx", {MyApp.Repo, query},
+  columns: [{"ID", :id}, {"Email", :email}, {"Signed up", :inserted_at}],
+  sheet_name: "Users"
+)
+
+# Newline-delimited JSON, one object per record, gzipped:
+BeamExport.to_file({MyApp.Repo, query}, "/var/app/exports/users.ndjson.gz",
+  columns: [:id, :email, :inserted_at]
+)
+# {"id":1,"email":"alice@example.com","inserted_at":"2026-01-01T00:00:00"}
+```
+
+* **XLSX** writes real Excel numbers, booleans and dates, and needs `:headers` or
+  `:columns` for its header row. Text is never evaluated as a formula, so there is
+  nothing to sanitize. Values Excel cannot store (control characters, text over
+  32,767 characters, a `DateTime` outside UTC, more than 1,048,575 rows) fail the
+  export with a clear error instead of producing a file Excel refuses to open.
+  It is about 3 to 4 times slower than CSV (see Performance), so prefer background
+  jobs for very large workbooks.
+* **NDJSON** writes one JSON object per record, keyed by the column titles (or one
+  array per record without titles). Lists and maps become nested JSON; decimals
+  become strings so no precision is lost.
+
+CSV-only options (`:separator`, `:line_terminator`, `:bom`) raise when set for
+another format, and gzip is rejected for XLSX, which is already compressed.
+
 ### Gzip
 
 ```elixir
@@ -174,44 +248,65 @@ compressed files are sent as `application/gzip`.
 
 ---
 
+## Guides
+
+* [Phoenix downloads](https://hexdocs.pm/beam_export/phoenix-downloads.html):
+  controllers, options, error handling and a security checklist.
+* [Background exports with Oban](https://hexdocs.pm/beam_export/background-exports-oban.html):
+  workers, concurrency limits, serving files and progress updates.
+* [Choosing staged vs chunked downloads](https://hexdocs.pm/beam_export/staged-vs-chunked.html).
+
+---
+
 ## Options
 
 Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature off.
 
 | Option | Applies to | Default | Description |
 |---|---|---|---|
+| `:format` | all | from the extension, else `:csv` | `:csv`, `:ndjson` or `:xlsx`. |
+| `:sheet_name` | XLSX | `"Sheet1"` | Worksheet name (1 to 31 characters, none of `[ ] : * ? / \`). |
 | `:headers` | all | none | Column titles (strings/atoms) written first. Also the keys read from map/struct records when there is no `:mapper`. |
 | `:mapper` | all | none | `fn record -> [field, ...] end` (a tuple is accepted too). |
+| `:columns` | all | none | `[{header, key_or_fun}, ...]` or atom keys. Replaces `:headers` and `:mapper`. |
+| `:max_export_rows` | all | no limit | Fail with `LimitError` when the source has more records than this. |
+| `:max_export_bytes` | all | no limit | Fail with `LimitError` when the output (before gzip) would be larger than this. |
 | `:chunk_size` | all | `500` | Rows per chunk / file write. |
-| `:separator` | all | `","` | Field separator. Must not contain `"`, CR or LF. |
-| `:line_terminator` | all | `"\r\n"` | `"\r\n"` or `"\n"`. |
-| `:sanitize_formulas` | all | `true` | Prefix text starting with `= + - @` TAB or CR with `'` (see Security). |
+| `:separator` | CSV | `","` | Field separator. Must not contain `"`, CR or LF. |
+| `:line_terminator` | CSV | `"\r\n"` | `"\r\n"` or `"\n"`. |
+| `:sanitize_formulas` | CSV | `true` | Prefix text starting with `= + - @` TAB or CR with `'` (see Security). |
 | `:include_record_in_errors` | all | `false` | Put record contents in `MappingError` (never in telemetry). |
+| `:bom` | CSV | `false` | Start the output with a UTF-8 byte order mark so Excel reads non-ASCII text correctly. |
 | `:max_rows` | Ecto | `500` | Rows per database fetch. |
 | `:timeout` | Ecto | `:infinity` | Maximum time the export may hold its DB connection; the export fails when it elapses. |
 | `:consumer_timeout` | `to_stream`, chunked | `30_000` | Max wait for the consumer to request the next batch. |
 | `:batch_timeout` | `to_stream`, chunked | `120_000` | Max wait for the database to deliver the next batch. |
 | `:atomic` | `to_file`, staged | `true` | Temp file + sync + rename. With `false`, a failed export still removes its partial file, but the previous contents of the target are lost. |
-| `:compress` | `to_file`, staged | by extension | `true`/`:gzip` or `false`; defaults to on for `.gz` paths. |
+| `:compress` | `to_file`, staged | by extension | `true`/`:gzip` or `false`; defaults to on for `.gz` paths. Not for XLSX. |
 | `:file_mode` | `to_file`, staged | `0o600` | Permissions of created files. |
 | `:tmp_dir` | staged | `System.tmp_dir!()` | Parent of the private temporary directory. |
-| `:content_type`, `:charset` | Plug | `"text/csv"`, `"utf-8"` | Response content type. |
+| `:content_type`, `:charset` | Plug | by format | Response content type. Defaults: `text/csv; charset=utf-8`, `application/x-ndjson`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`. |
 
 ---
 
 ## Values
 
-| Value | CSV text |
-|---|---|
-| `nil` | empty field |
-| strings, atoms | as-is (formula-sanitized by default) |
-| integers | `42` |
-| floats | shortest exact form: `0.1`, `1.0e-12` |
-| `Decimal` | plain notation, never scientific: `1000`, `-0.00012` |
-| `Date` / `Time` / `NaiveDateTime` / `DateTime` | ISO 8601 |
-| booleans | `true` / `false` |
-| structs implementing `String.Chars` (e.g. `URI`) | `to_string/1` |
-| lists, maps, tuples, other terms | `BeamExport.EncodeError`: convert them in your `:mapper` |
+| Value | CSV | NDJSON | XLSX |
+|---|---|---|---|
+| `nil` | empty field | `null` | empty cell |
+| strings, atoms | as-is (formula-sanitized by default) | string | text |
+| integers, floats | `42`, shortest exact float: `0.1` | number | number |
+| `Decimal` | plain notation: `1000`, `-0.00012` | string, plain notation | number (double precision) |
+| `Date`, `NaiveDateTime` | ISO 8601 | ISO 8601 string | Excel date (seconds precision) |
+| `DateTime` | ISO 8601 | ISO 8601 string | Excel date; must be UTC |
+| `Time` | ISO 8601 | ISO 8601 string | ISO 8601 text |
+| booleans | `true` / `false` | boolean | boolean |
+| structs implementing `String.Chars` (e.g. `URI`) | `to_string/1` | string | text |
+| lists, maps | `EncodeError` | nested JSON (atom or string keys) | `EncodeError` |
+| tuples, other terms | `EncodeError` | `EncodeError` | `EncodeError` |
+
+NDJSON and XLSX require valid UTF-8 text; XLSX also rejects control characters (other
+than TAB, LF and CR) and text over 32,767 characters.
 
 ---
 
@@ -223,9 +318,10 @@ Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature 
 
 | Exception | Meaning |
 |---|---|
-| `BeamExport.MappingError` | The mapper raised, or returned something other than a list/tuple. Has `:row` (1-based) and `:reason`. |
-| `BeamExport.EncodeError` | A record or value has no faithful CSV form, or headers do not match the records. Has `:row`, `:column`, `:reason`. |
+| `BeamExport.MappingError` | The mapper or a `:columns` function raised, or the mapper returned something other than a list/tuple. Has `:row` (1-based), `:column` (for `:columns`) and `:reason`. |
+| `BeamExport.EncodeError` | A record or value has no faithful form in the format, or headers do not match the records. Has `:row`, `:column`, `:reason`. |
 | `BeamExport.PreloadError` | The query has preloads (not supported by database cursors). |
+| `BeamExport.LimitError` | The export exceeded `:max_export_rows`, `:max_export_bytes` or an Excel worksheet's row limit. Has `:limit` and `:value`. |
 | `BeamExport.TimeoutError` | An Ecto stream stopped making progress (`:consumer_timeout` / `:batch_timeout`). The export is incomplete. |
 | `BeamExport.ExportError` | Other failures (for example a transaction that did not commit, or a failed staged download). |
 | `File.Error`, `File.RenameError` | Filesystem errors, including a full disk. |
@@ -255,8 +351,10 @@ end
   source or by the database driver are passed through unchanged.
 * **Files.** Exports are created with mode `0600`. Staged downloads use a fresh `0700`
   directory per request. Never pass user input as a file path or `:tmp_dir`.
-* **Limits are your job.** BeamExport does not limit export size or concurrency.
-  Every in-flight export holds one database connection while it reads rows (staged
+* **Size and concurrency limits.** Exports are unlimited by default. Set
+  `:max_export_rows` and/or `:max_export_bytes` on endpoints where users choose what
+  to export: an export that exceeds them fails with `BeamExport.LimitError` (it is
+  never silently truncated). BeamExport does not limit concurrency. Every in-flight export holds one database connection while it reads rows (staged
   downloads too, until the file is written), so concurrent exports beyond your pool
   size starve the rest of the application. Cap them below `pool_size` (for example
   with an Oban queue limit or a semaphore), put authorization and rate limiting in
@@ -275,6 +373,18 @@ Measured on Linux (OTP 26, Elixir 1.17) writing a 5-column synthetic dataset wit
 | 10,000 | 66 ms | ~150k | 0.4 MB |
 | 100,000 | 477 ms | ~210k | 0.4 MB |
 | 300,000 | 1.6 s | ~190k | 0.3 MB |
+
+By format, writing 1,000,000 rows of 5 columns (integer, two strings, float, date)
+to a file (Linux, OTP 26, Elixir 1.17):
+
+| Format | Time | Rows/s | File size | Peak process memory |
+|---|---|---|---|---|
+| CSV | 9.0 s | ~110k | 60 MB | 0.3 MB |
+| NDJSON | 14.1 s | ~70k | 100 MB | 1.5 MB |
+| XLSX | 31.0 s | ~32k | 29 MB | 1.1 MB |
+
+XLSX time is spent almost entirely in the `exceed` writer; memory stays flat for
+every format.
 
 From SQLite, 50,000 rows took about 0.5 s with `to_file/3`. Memory is proportional to
 `chunk_size × row size`, so wide rows or large text fields use more. Disk usage and
@@ -296,13 +406,12 @@ width and mapper. `bench/export_bench.exs` contains a reproducible benchmark
   connection closes. A crashed node can leave files behind in `:tmp_dir`.
 * **`send_chunked_export/4`** holds a database connection for the whole download. Use
   it only for fast, trusted clients.
-* **`to_stream/2` and `send_chunked_export/4` emit no telemetry.**
 * **Atomic writes and power loss.** `to_file/3` syncs the file to disk before the
   rename, but not the parent directory (Erlang/OTP has no portable way to do that). On
   some filesystems, a crash or power loss right after the rename can leave the
   previous file in place.
-* **`meta.rows` includes the header row.**
-* CSV only for now; see [ROADMAP.md](ROADMAP.md).
+* **XLSX** writes a single worksheet with no cell styling beyond dates, and needs
+  column titles. Excel caps a worksheet at 1,048,576 rows.
 
 ---
 
@@ -312,11 +421,14 @@ width and mapper. `bench/export_bench.exs` contains a reproducible benchmark
 |---|---|---|
 | `[:beam_export, :export, :start]` | `system_time` | `destination`, `format` |
 | `[:beam_export, :export, :chunk]` | `rows`, `bytes` (uncompressed) | `destination` |
-| `[:beam_export, :export, :stop]` | `duration` (native units), `rows`, `bytes` (on disk) | `destination`, `format` |
+| `[:beam_export, :export, :stop]` | `duration` (native units), `rows`, `data_rows`, `bytes` (on disk for files) | `destination`, `format`, `halted` |
 | `[:beam_export, :export, :exception]` | `duration` (native units) | `destination`, `kind`, `reason`, `stacktrace`, `format` |
 
-Emitted by `to_file/3` (`destination: :file`, also used by staged downloads) and
-`to_iodata/2` (`destination: :iodata`). See `BeamExport.Telemetry`.
+Every export function emits these events. `destination` is `:file` for `to_file/3`
+and staged downloads, `:iodata` for `to_iodata/2`, `:stream` for `to_stream/2` and
+`:chunked` for chunked downloads. Streams emit `:start` when consumption begins, and
+`halted: true` on `:stop` when the consumer stopped early (for example a client that
+disconnected), meaning the export is incomplete. See `BeamExport.Telemetry`.
 
 ---
 
@@ -324,6 +436,8 @@ Emitted by `to_file/3` (`destination: :file`, also used by staged downloads) and
 
 1. Fork the repository and create a branch.
 2. `mix test` (the disk-full tests need `/dev/full`, so they run on Linux only).
+   To run the suite against PostgreSQL instead of SQLite:
+   `BEAM_EXPORT_TEST_DB=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432 mix test`.
 3. `mix format` and `mix compile --warnings-as-errors`.
 4. Open a pull request describing the change.
 

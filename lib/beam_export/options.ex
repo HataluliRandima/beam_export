@@ -12,6 +12,7 @@ defmodule BeamExport.Options do
     line_terminator: "\r\n",
     sanitize_formulas: true,
     include_record_in_errors: false,
+    bom: false,
     max_rows: 500,
     timeout: :infinity,
     batch_timeout: 120_000
@@ -20,13 +21,19 @@ defmodule BeamExport.Options do
   @file_defaults [atomic: true, file_mode: 0o600]
 
   @common_keys [
+    :format,
+    :sheet_name,
     :headers,
     :mapper,
+    :columns,
     :chunk_size,
     :separator,
     :line_terminator,
     :sanitize_formulas,
     :include_record_in_errors,
+    :bom,
+    :max_export_rows,
+    :max_export_bytes,
     :max_rows,
     :timeout,
     :consumer_timeout,
@@ -52,8 +59,8 @@ defmodule BeamExport.Options do
   Validates `opts` for the given API `kind` and returns them with defaults applied.
   Raises `ArgumentError` on unknown keys or invalid values.
   """
-  @spec validate!(term(), atom()) :: keyword()
-  def validate!(opts, kind) do
+  @spec validate!(term(), atom(), Path.t() | nil) :: keyword()
+  def validate!(opts, kind, path \\ nil) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError, "BeamExport options must be a keyword list, got: #{inspect(opts)}"
     end
@@ -68,10 +75,27 @@ defmodule BeamExport.Options do
       validate_value!(key, value)
     end
 
+    validate_columns_exclusive!(opts)
+
     defaults =
       if :atomic in allowed, do: @defaults ++ @file_defaults, else: @defaults
 
-    Keyword.merge(defaults, opts)
+    opts = Keyword.merge(defaults, opts)
+    format = BeamExport.Format.resolve(opts, path)
+    BeamExport.Format.validate!(format, opts, path)
+    Keyword.put(opts, :format, format)
+  end
+
+  defp validate_columns_exclusive!(opts) do
+    if opts[:columns] != nil do
+      for key <- [:headers, :mapper], opts[key] != nil do
+        raise ArgumentError,
+              "the :columns option cannot be combined with #{inspect(key)}: each column " <>
+                "already names its header and how to read its value"
+      end
+    end
+
+    :ok
   end
 
   defp unknown_key_message(key, kind, allowed) do
@@ -102,6 +126,29 @@ defmodule BeamExport.Options do
   defp validate_value!(:mapper, value) when is_nil(value) or is_function(value, 1), do: :ok
 
   defp validate_value!(key, value)
+       when key in [:max_export_rows, :max_export_bytes] and
+              (value in [nil, :infinity] or (is_integer(value) and value > 0)),
+       do: :ok
+
+  defp validate_value!(:format, value) when value == nil or value in [:csv, :ndjson, :xlsx],
+    do: :ok
+
+  defp validate_value!(:sheet_name, value) when is_nil(value) or is_binary(value), do: :ok
+
+  defp validate_value!(:columns, nil), do: :ok
+
+  defp validate_value!(:columns, [_ | _] = columns) do
+    Enum.each(columns, fn column ->
+      unless valid_column?(column) do
+        raise ArgumentError,
+              "invalid :columns entry #{inspect(column)}: expected an atom key (such as " <>
+                ":email) or a {header, accessor} tuple, where the header is a string or " <>
+                "an atom and the accessor is an atom or string key, or a function of arity 1"
+      end
+    end)
+  end
+
+  defp validate_value!(key, value)
        when key in [:chunk_size, :max_rows] and is_integer(value) and value > 0,
        do: :ok
 
@@ -118,7 +165,7 @@ defmodule BeamExport.Options do
   defp validate_value!(:line_terminator, value) when value in ["\r\n", "\n"], do: :ok
 
   defp validate_value!(key, value)
-       when key in [:sanitize_formulas, :include_record_in_errors, :atomic] and
+       when key in [:sanitize_formulas, :include_record_in_errors, :atomic, :bom] and
               is_boolean(value),
        do: :ok
 
@@ -151,6 +198,13 @@ defmodule BeamExport.Options do
 
   defp expected(:headers), do: "Expected a list or nil"
   defp expected(:mapper), do: "Expected a function of arity 1 or nil"
+  defp expected(:columns), do: "Expected a non-empty list or nil"
+  defp expected(:format), do: "Expected :csv, :ndjson, :xlsx or nil"
+  defp expected(:sheet_name), do: "Expected a string or nil"
+
+  defp expected(key) when key in [:max_export_rows, :max_export_bytes],
+    do: "Expected a positive integer, :infinity or nil"
+
   defp expected(:separator), do: "Expected a non-empty string"
   defp expected(:line_terminator), do: ~s(Expected "\\r\\n" or "\\n")
   defp expected(:timeout), do: "Expected a positive integer (milliseconds) or :infinity"
@@ -163,8 +217,21 @@ defmodule BeamExport.Options do
 
   defp expected(key) when key in [:chunk_size, :max_rows], do: "Expected a positive integer"
 
-  defp expected(key) when key in [:sanitize_formulas, :include_record_in_errors, :atomic],
+  defp expected(key) when key in [:sanitize_formulas, :include_record_in_errors, :atomic, :bom],
     do: "Expected a boolean"
 
   defp expected(_key), do: "Expected a non-empty string"
+
+  defp valid_column?(key) when is_atom(key), do: column_key?(key)
+
+  defp valid_column?({header, accessor}) do
+    column_header?(header) and (column_key?(accessor) or is_function(accessor, 1))
+  end
+
+  defp valid_column?(_other), do: false
+
+  defp column_header?(header), do: is_binary(header) or column_key?(header)
+
+  defp column_key?(key) when key in [nil, true, false], do: false
+  defp column_key?(key), do: is_atom(key) or (is_binary(key) and key != "")
 end

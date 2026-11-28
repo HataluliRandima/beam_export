@@ -5,20 +5,14 @@ defmodule BeamExport.Ecto.PlainPoolTest do
   # so tests that make DBConnection drop connections cannot affect anything else.
   use ExUnit.Case, async: false
 
-  alias BeamExport.Test.{PlainRepo, User}
+  alias BeamExport.Test.{DB, PlainRepo, User}
 
   setup do
-    path =
-      Path.join(System.tmp_dir!(), "beam_export_plain_#{System.unique_integer([:positive])}.db")
+    config = DB.config("beam_export_plain", pool_size: 2, log: false)
+    DB.create!(config)
+    on_exit(fn -> DB.drop(config) end)
 
-    on_exit(fn -> for s <- ["", "-shm", "-wal"], do: File.rm(path <> s) end)
-
-    # Switch to WAL once, before the pool's connections race to do it.
-    {:ok, conn} = Exqlite.Sqlite3.open(path)
-    :ok = Exqlite.Sqlite3.execute(conn, "PRAGMA journal_mode=WAL")
-    :ok = Exqlite.Sqlite3.close(conn)
-
-    start_supervised!({PlainRepo, database: path, pool_size: 2, journal_mode: :wal})
+    start_supervised!({PlainRepo, config})
     Ecto.Migrator.up(PlainRepo, 1, BeamExport.Test.Migration, log: false)
     now = ~N[2026-01-01 00:00:00]
 

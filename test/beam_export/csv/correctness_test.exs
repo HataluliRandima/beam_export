@@ -118,11 +118,15 @@ defmodule BeamExport.CSV.CorrectnessTest do
       insert_users(3)
       query = from(u in User, select: {u.id, u.name}, order_by: u.id)
 
-      assert {:ok, iodata, %{rows: 4}} =
+      assert {:ok, iodata, %{rows: 3}} =
                BeamExport.to_iodata({Repo, query}, headers: ["ID", "Name"])
 
+      # IDs are read back rather than assumed: PostgreSQL sequences are not reset
+      # when a sandboxed test rolls back.
+      [id1, id2, id3] = Repo.all(from(u in User, select: u.id, order_by: u.id))
+
       assert IO.iodata_to_binary(iodata) ==
-               "ID,Name\r\n1,User 1\r\n2,User 2\r\n3,User 3\r\n"
+               "ID,Name\r\n#{id1},User 1\r\n#{id2},User 2\r\n#{id3},User 3\r\n"
     end
 
     test "tuple rows from to_stream and plain enumerables are supported" do
@@ -148,8 +152,10 @@ defmodule BeamExport.CSV.CorrectnessTest do
       insert_users(2)
       query = from(u in User, order_by: u.id)
 
+      [id1, id2] = Repo.all(from(u in User, select: u.id, order_by: u.id))
+
       assert {:ok, iodata, _} = BeamExport.to_iodata({Repo, query}, headers: [:id, "name"])
-      assert IO.iodata_to_binary(iodata) == "id,name\r\n1,User 1\r\n2,User 2\r\n"
+      assert IO.iodata_to_binary(iodata) == "id,name\r\n#{id1},User 1\r\n#{id2},User 2\r\n"
     end
 
     test "human-readable headers without a mapper raise instead of producing blank columns" do
@@ -264,7 +270,7 @@ defmodule BeamExport.CSV.CorrectnessTest do
     property "row counts are logical, whatever the field contents" do
       check all(rows <- rows_gen()) do
         {:ok, _iodata, meta} = BeamExport.to_iodata(rows, headers: ["a", "b", "c"])
-        assert meta.rows == length(rows) + 1
+        assert meta.rows == length(rows)
       end
     end
   end

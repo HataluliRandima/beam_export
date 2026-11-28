@@ -19,7 +19,7 @@ defmodule BeamExport.Destination.File do
   @spec write(Enumerable.t() | {module(), Ecto.Queryable.t()}, Path.t(), keyword()) ::
           {:ok, map()} | {:error, Exception.t()}
   def write(source, target_path, opts) do
-    opts = Options.validate!(opts, :to_file)
+    opts = Options.validate!(opts, :to_file, target_path)
     # Invalid sources are programmer errors: raise, like invalid options.
     _ = BeamExport.Ecto.ecto_source?(source)
     target_path = to_string(target_path)
@@ -35,7 +35,12 @@ defmodule BeamExport.Destination.File do
 
     case result do
       {:ok, meta} ->
-        meta = Map.put(meta, :duration, System.monotonic_time() - start_time)
+        meta =
+          Map.merge(meta, %{
+            data_rows: meta.rows,
+            duration: System.monotonic_time() - start_time
+          })
+
         Telemetry.stop(:file, meta, opts)
         {:ok, meta}
 
@@ -76,8 +81,7 @@ defmodule BeamExport.Destination.File do
         end
 
       with {:ok, rows, bytes} <- closed_result,
-           :ok <- if(atomic?, do: sync(write_path), else: :ok),
-           :ok <- if(atomic?, do: rename(write_path, target_path), else: :ok) do
+           :ok <- commit(write_path, target_path, atomic?) do
         {:ok,
          %{
            path: target_path,
@@ -91,6 +95,13 @@ defmodule BeamExport.Destination.File do
           error
       end
     end
+  end
+
+  # Atomic writes are synced, then renamed over the target.
+  defp commit(_write_path, _target_path, false = _atomic?), do: :ok
+
+  defp commit(write_path, target_path, true = _atomic?) do
+    with :ok <- sync(write_path), do: rename(write_path, target_path)
   end
 
   defp build_stream(source, opts) do

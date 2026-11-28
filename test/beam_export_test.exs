@@ -20,7 +20,7 @@ defmodule BeamExportTest do
       {:ok, iodata, meta} = BeamExport.to_iodata([[1, 2], [3, 4]], headers: ["X", "Y"])
       binary = IO.iodata_to_binary(iodata)
 
-      assert meta.rows == 3
+      assert meta.rows == 2
       assert meta.bytes == byte_size(binary)
       assert binary =~ "X,Y\r\n1,2\r\n3,4\r\n"
     end

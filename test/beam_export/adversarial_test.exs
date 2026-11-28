@@ -27,7 +27,7 @@ defmodule BeamExport.AdversarialTest do
         end)
 
       assert {:ok, {:ok, meta}} = result
-      assert meta.rows == 11
+      assert meta.rows == 10
       assert File.exists?(out_path)
     end
   end
@@ -51,8 +51,8 @@ defmodule BeamExport.AdversarialTest do
                  headers: ["ID", "Bio", "Email"]
                )
 
-      # Must report exactly 4 rows (1 header + 3 data rows), NOT 12 rows!
-      assert meta.rows == 4
+      # Must report exactly 3 records (the header is not counted), NOT 12 lines!
+      assert meta.rows == 3
     end
 
     test "multiline fields do not corrupt reported row count in to_iodata" do
@@ -67,8 +67,8 @@ defmodule BeamExport.AdversarialTest do
                  headers: ["ID", "Bio", "Email"]
                )
 
-      # 1 header + 2 data rows = 3 rows
-      assert meta.rows == 3
+      # 2 records; the header is not counted
+      assert meta.rows == 2
     end
   end
 
