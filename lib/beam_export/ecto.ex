@@ -109,17 +109,14 @@ defmodule BeamExport.Ecto do
     if function_exported?(repo, :transact, 2) do
       repo.transact(fun, opts)
     else
-      repo.transaction(
-        fn ->
-          case fun.() do
-            {:ok, value} -> value
-            {:error, reason} -> repo.rollback(reason)
-          end
-        end,
-        opts
-      )
+      repo.transaction(fn -> unwrap_or_rollback(repo, fun.()) end, opts)
     end
   end
+
+  # `transaction/2` expects a plain value or an explicit rollback, unlike
+  # `transact/2`, which takes `{:ok, value}` / `{:error, reason}`.
+  defp unwrap_or_rollback(_repo, {:ok, value}), do: value
+  defp unwrap_or_rollback(repo, {:error, reason}), do: repo.rollback(reason)
 
   if @ecto_available do
     defp ecto_required!, do: true

@@ -33,6 +33,24 @@ defmodule BeamExport.EctoTest do
       assert Enum.at(parsed, 2) == ["#{id2}", "User 2", "user2@example.com", "admin"]
     end
 
+    test ":columns reads Ecto schema structs" do
+      query = from(u in User, where: u.role == "admin", order_by: u.id, limit: 2)
+
+      assert {:ok, iodata, %{rows: 3}} =
+               BeamExport.to_iodata({Repo, query},
+                 columns: [
+                   {"Name", :name},
+                   {"Email Address", :email},
+                   {"Admin?", &(&1.role == "admin")}
+                 ],
+                 max_rows: 1
+               )
+
+      assert IO.iodata_to_binary(iodata) ==
+               "Name,Email Address,Admin?\r\n" <>
+                 "User 2,user2@example.com,true\r\nUser 4,user4@example.com,true\r\n"
+    end
+
     test "streams filtered query" do
       query = from(u in User, where: u.role == "admin", order_by: u.id)
 

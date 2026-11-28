@@ -10,11 +10,11 @@ defmodule BeamExport.CSV.Encoder do
   @default_line_terminator "\r\n"
 
   @doc "Encodes a single row (list of terms) into iodata, including the line terminator."
-  @spec encode_row(list(), keyword()) :: iodata()
+  @spec encode_row(list(), keyword()) :: iolist()
   def encode_row(row, opts \\ []) when is_list(row), do: encode_fields(row, context(opts))
 
   @doc "Encodes a batch of rows into iodata."
-  @spec encode_chunk([list()], keyword()) :: iodata()
+  @spec encode_chunk([list()], keyword()) :: iolist()
   def encode_chunk(rows, opts \\ []) when is_list(rows) do
     ctx = context(opts)
     Enum.map(rows, &encode_fields(&1, ctx))

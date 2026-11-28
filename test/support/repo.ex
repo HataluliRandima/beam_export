@@ -93,6 +93,7 @@ defmodule BeamExport.Test.Repo do
 end
 
 defmodule BeamExport.Test.PlainRepo do
+  @moduledoc false
   # A repo with a regular (non-sandbox) connection pool and its own database, like a
   # production repo. Used for tests that must not disturb the shared sandbox, such
   # as tests that make DBConnection drop a connection. Seeded with 30 users.
@@ -102,6 +103,7 @@ defmodule BeamExport.Test.PlainRepo do
 end
 
 defmodule BeamExport.Test.Migration do
+  @moduledoc false
   use Ecto.Migration
 
   def change do

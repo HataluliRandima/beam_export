@@ -5,19 +5,51 @@ All notable changes to `beam_export` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-28
 
 ### Added
 
+- `:columns` option: a list of `{header, key_or_function}` tuples (or bare atom
+  keys) that keeps each column title next to the value it describes. Replaces
+  `:headers` + `:mapper` and cannot be combined with them. A key that is not a
+  struct field raises `BeamExport.EncodeError` instead of exporting a blank column;
+  a raising column function is a `BeamExport.MappingError` with the new `:column`
+  field.
 - `:bom` option for every export function: start the output with a UTF-8 byte order
   mark so Excel opens non-ASCII text correctly. Off by default. The BOM is counted
   in `:bytes` but not in `:rows`, and is emitted as its own chunk (with `rows: 0`
   in `[:beam_export, :export, :chunk]` telemetry).
+- `:max_export_rows` and `:max_export_bytes` options. An export that exceeds them
+  fails with the new `BeamExport.LimitError` instead of being truncated. The row
+  limit reads at most one record past the limit; the byte limit (uncompressed) is
+  checked before each chunk is written or handed to a stream consumer.
+- `meta.data_rows` from `to_file/3` and `to_iodata/2`, and a `data_rows`
+  measurement on `[:beam_export, :export, :stop]`: the number of records, without
+  the header row.
+- Telemetry for `to_stream/2` (`destination: :stream`) and
+  `BeamExport.Plug.send_chunked_export/4` (`destination: :chunked`). Streams emit
+  `:start` when consumption begins.
+- `halted` metadata on `[:beam_export, :export, :stop]`: `true` when a stream
+  consumer stopped early (for example a client that disconnected from a chunked
+  download), so the export is incomplete. Always `false` for files and iodata.
+- Guides: "Phoenix downloads", "Background exports with Oban" and "Choosing staged
+  vs chunked downloads".
 
 ### Changed
 
+- `[:beam_export, :export, :exception]` metadata may now have `kind: :exit` or
+  `kind: :throw` (from streams); `reason` is an exception when `kind` is `:error`.
+
+### Deprecated
+
+- `meta.rows` and the `rows` telemetry measurement include the header row. Use
+  `data_rows` for record counts; `rows` is planned to exclude the header in v0.3.0.
+
+### Internal
+
 - The test suite also runs against PostgreSQL (`BEAM_EXPORT_TEST_DB=postgres`), and
   CI tests PostgreSQL plus Elixir 1.15 to 1.19 on OTP 25 to 28.
+- CI runs Credo, Dialyzer, `mix hex.audit` and `mix deps.audit`.
 - Development lock file updated to patched `db_connection` and `plug` releases
   (security advisories EEF-CVE-2026-133555 and EEF-CVE-2026-120287). Library
   requirements are unchanged; applications should update these dependencies in

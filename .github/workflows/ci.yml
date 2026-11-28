@@ -10,6 +10,62 @@ env:
   MIX_ENV: test
 
 jobs:
+  lint:
+    name: Lint (format, Credo, Dialyzer, audits)
+    runs-on: ubuntu-24.04
+    env:
+      MIX_ENV: dev
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Elixir and Erlang
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.19'
+          otp-version: '28'
+
+      - name: Cache dependencies and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-lint-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-lint-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      # Building PLTs takes minutes; restore them unless mix.lock changed.
+      - name: Cache Dialyzer PLTs
+        uses: actions/cache@v4
+        with:
+          path: priv/plts
+          key: ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check code formatting
+        run: mix format --check-formatted
+
+      - name: Compile with warnings as errors
+        run: mix compile --warnings-as-errors
+
+      - name: Credo
+        run: mix credo
+
+      - name: Check for retired or vulnerable dependencies
+        run: |
+          mix hex.audit
+          mix deps.audit
+
+      - name: Dialyzer
+        run: mix dialyzer --format github
+
   test:
     name: Test (${{ matrix.db }}, Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
     runs-on: ubuntu-24.04
@@ -23,7 +79,7 @@ jobs:
           - { elixir: '1.16', otp: '26', db: sqlite }
           - { elixir: '1.17', otp: '27', db: sqlite }
           - { elixir: '1.18', otp: '27', db: sqlite }
-          - { elixir: '1.19', otp: '28', db: sqlite, lint: true }
+          - { elixir: '1.19', otp: '28', db: sqlite }
           # PostgreSQL on the oldest and newest supported versions.
           - { elixir: '1.15', otp: '25', db: postgres }
           - { elixir: '1.19', otp: '28', db: postgres }
@@ -67,14 +123,6 @@ jobs:
 
       - name: Install dependencies
         run: mix deps.get
-
-      - name: Check code formatting
-        run: mix format --check-formatted
-        if: matrix.lint
-
-      - name: Check for retired dependencies
-        run: mix hex.audit
-        if: matrix.lint
 
       - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors

@@ -17,7 +17,7 @@ v0.1.0 (released)        v0.2.0                   v0.3.0                   v0.4.
 │ • Plug staged /    │   │ • :bom, :columns   │   │ • S3-compatible    │   │ • Streaming XLSX   │
 │   chunked          │   │ • Telemetry gaps   │   │   multipart sink   │   │                    │
 │ • Hardened defaults│   │ • data_rows, guards│   │   (S3, R2, MinIO)  │   │                    │
-│                    │   │ • HexDocs guides   │   │                    │   │                    │
+│                    │   │ • HexDocs guides   │   │ • MySQL in CI      │   │                    │
 └────────────────────┘   └────────────────────┘   └────────────────────┘   └────────────────────┘
 ```
 
@@ -35,30 +35,38 @@ databases it is actually used with.
 - [x] **PostgreSQL in CI.** Run the full suite against PostgreSQL as well as SQLite
   (`BEAM_EXPORT_TEST_DB=postgres`). Cursor, transaction and timeout behaviour is
   what the library promises, and SQLite cannot exercise it the way Postgres does.
-- [ ] **MySQL in CI.** Same suite against MySQL/MariaDB (`myxql`).
 - [x] **Current Elixir/OTP matrix.** Test the supported range up to the latest
   Elixir and OTP releases.
-- [ ] **Static analysis.** Dialyzer (cached PLTs), Credo and `mix hex.audit` /
+- [x] **Static analysis.** Dialyzer (cached PLTs), Credo and `mix hex.audit` /
   `mix deps.audit` in CI, with zero warnings enforced.
 - [x] **`:bom` option.** Prefix the output with a UTF-8 byte order mark so Excel
   opens non-ASCII text correctly.
-- [ ] **`:columns` option.** Keep each header next to its value so the two cannot
+- [x] **`:columns` option.** Keep each header next to its value so the two cannot
   drift apart:
   ```elixir
   columns: [{"ID", :id}, {"Email Address", & &1.email}, {"Created", :inserted_at}]
   ```
-- [ ] **Telemetry for every path.** Emit export events from `to_stream/2` and
+- [x] **Telemetry for every path.** Emit export events from `to_stream/2` and
   `BeamExport.Plug.send_chunked_export/4`.
-- [ ] **`meta.data_rows`.** Report data rows separately from the header row. Plan to
+- [x] **`meta.data_rows`.** Report data rows separately from the header row. Plan to
   make `meta.rows` exclude the header in v0.3.0 (breaking, pre-1.0).
-- [ ] **Size guard.** `:max_export_rows` (and possibly a byte limit) that fails the
-  export cleanly instead of filling the disk.
-- [ ] **Guides on HexDocs.** "Phoenix downloads", "Background exports with Oban",
+- [x] **Size guard.** `:max_export_rows` and `:max_export_bytes` fail the export
+  with `BeamExport.LimitError` instead of filling the disk.
+- [x] **Guides on HexDocs.** "Phoenix downloads", "Background exports with Oban",
   "Choosing staged vs chunked downloads".
+
+MySQL in CI moved to v0.3.0.
 
 ---
 
 ## v0.3.0: Destinations and S3-compatible storage
+
+### Also in this release
+
+- [ ] **MySQL in CI.** Run the same suite against MySQL/MariaDB (`myxql`), next to
+  SQLite and PostgreSQL.
+- [ ] **`meta.rows` excludes the header row** (breaking, deprecated in v0.2.0). Use
+  `meta.data_rows` in the meantime.
 
 ### Goal
 

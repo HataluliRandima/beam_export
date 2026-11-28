@@ -75,7 +75,7 @@ What it does for you:
 ```elixir
 def deps do
   [
-    {:beam_export, "~> 0.1.0"},
+    {:beam_export, "~> 0.2.0"},
 
     # Optional integrations:
     {:ecto, "~> 3.10"},      # Ecto sources (usually via ecto_sql and an adapter)
@@ -104,8 +104,9 @@ query = from(u in MyApp.Accounts.User, where: u.active, order_by: u.id)
     mapper: fn user -> [user.id, user.name, user.email, user.inserted_at] end
   )
 
-# meta => %{path: "...", rows: 50_001, bytes: 2_450_120, compressed: false, duration: ...}
-# `rows` includes the header row; `duration` is in :native time units.
+# meta => %{path: "...", rows: 50_001, data_rows: 50_000, bytes: 2_450_120,
+#          compressed: false, duration: ...}
+# `rows` includes the header row, `data_rows` does not; `duration` is in :native units.
 ```
 
 Write exports somewhere private. Never under `priv/static`, which is publicly served.
@@ -133,6 +134,26 @@ the file is sent with `sendfile`. The temporary files are removed when the reque
 process exits. If the export fails, `BeamExport.ExportError` is raised before any
 response is sent (a 500 in Phoenix).
 
+### Columns
+
+`:columns` puts each header next to the value it describes, so headers and values
+cannot get out of order:
+
+```elixir
+BeamExport.to_file({MyApp.Repo, query}, "/var/app/exports/users.csv",
+  columns: [
+    :id,                                     # header "id", value user.id
+    {"Email Address", :email},               # key lookup on maps and structs
+    {"Signed Up", & &1.inserted_at},         # any function of the record
+    {"Admin?", &(&1.role == "admin")}
+  ]
+)
+```
+
+A key that is not a field of the struct raises `BeamExport.EncodeError` instead of
+exporting a blank column. Use string keys (`{"City", "city"}`) for maps with string
+keys, such as decoded JSON. `:columns` replaces `:headers` and `:mapper`.
+
 ### Without a mapper
 
 Lists and tuples are used as rows directly. Maps and structs are read by `:headers`,
@@ -146,7 +167,7 @@ BeamExport.to_file({Repo, from(u in User, select: {u.id, u.email})}, path, heade
 BeamExport.to_iodata([%{id: 1, name: "Alice"}, %{id: 2, name: "Bob"}], headers: [:id, :name])
 ```
 
-Use a `:mapper` when you want human-readable titles for struct fields. Headers such as
+Use `:columns` or a `:mapper` when you want human-readable titles for struct fields. Headers such as
 `"Email Address"` do not match any struct field, so BeamExport raises
 `BeamExport.EncodeError` instead of exporting blank columns.
 
@@ -191,6 +212,16 @@ compressed files are sent as `application/gzip`.
 
 ---
 
+## Guides
+
+* [Phoenix downloads](https://hexdocs.pm/beam_export/phoenix-downloads.html):
+  controllers, options, error handling and a security checklist.
+* [Background exports with Oban](https://hexdocs.pm/beam_export/background-exports-oban.html):
+  workers, concurrency limits, serving files and progress updates.
+* [Choosing staged vs chunked downloads](https://hexdocs.pm/beam_export/staged-vs-chunked.html).
+
+---
+
 ## Options
 
 Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature off.
@@ -199,6 +230,9 @@ Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature 
 |---|---|---|---|
 | `:headers` | all | none | Column titles (strings/atoms) written first. Also the keys read from map/struct records when there is no `:mapper`. |
 | `:mapper` | all | none | `fn record -> [field, ...] end` (a tuple is accepted too). |
+| `:columns` | all | none | `[{header, key_or_fun}, ...]` or atom keys. Replaces `:headers` and `:mapper`. |
+| `:max_export_rows` | all | no limit | Fail with `LimitError` when the source has more records than this. |
+| `:max_export_bytes` | all | no limit | Fail with `LimitError` when the CSV (before compression) would be larger than this. |
 | `:chunk_size` | all | `500` | Rows per chunk / file write. |
 | `:separator` | all | `","` | Field separator. Must not contain `"`, CR or LF. |
 | `:line_terminator` | all | `"\r\n"` | `"\r\n"` or `"\n"`. |
@@ -241,9 +275,10 @@ Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature 
 
 | Exception | Meaning |
 |---|---|
-| `BeamExport.MappingError` | The mapper raised, or returned something other than a list/tuple. Has `:row` (1-based) and `:reason`. |
+| `BeamExport.MappingError` | The mapper or a `:columns` function raised, or the mapper returned something other than a list/tuple. Has `:row` (1-based), `:column` (for `:columns`) and `:reason`. |
 | `BeamExport.EncodeError` | A record or value has no faithful CSV form, or headers do not match the records. Has `:row`, `:column`, `:reason`. |
 | `BeamExport.PreloadError` | The query has preloads (not supported by database cursors). |
+| `BeamExport.LimitError` | The export exceeded `:max_export_rows` or `:max_export_bytes`. Has `:limit` and `:value`. |
 | `BeamExport.TimeoutError` | An Ecto stream stopped making progress (`:consumer_timeout` / `:batch_timeout`). The export is incomplete. |
 | `BeamExport.ExportError` | Other failures (for example a transaction that did not commit, or a failed staged download). |
 | `File.Error`, `File.RenameError` | Filesystem errors, including a full disk. |
@@ -273,8 +308,10 @@ end
   source or by the database driver are passed through unchanged.
 * **Files.** Exports are created with mode `0600`. Staged downloads use a fresh `0700`
   directory per request. Never pass user input as a file path or `:tmp_dir`.
-* **Limits are your job.** BeamExport does not limit export size or concurrency.
-  Every in-flight export holds one database connection while it reads rows (staged
+* **Size and concurrency limits.** Exports are unlimited by default. Set
+  `:max_export_rows` and/or `:max_export_bytes` on endpoints where users choose what
+  to export: an export that exceeds them fails with `BeamExport.LimitError` (it is
+  never silently truncated). BeamExport does not limit concurrency. Every in-flight export holds one database connection while it reads rows (staged
   downloads too, until the file is written), so concurrent exports beyond your pool
   size starve the rest of the application. Cap them below `pool_size` (for example
   with an Oban queue limit or a semaphore), put authorization and rate limiting in
@@ -314,12 +351,12 @@ width and mapper. `bench/export_bench.exs` contains a reproducible benchmark
   connection closes. A crashed node can leave files behind in `:tmp_dir`.
 * **`send_chunked_export/4`** holds a database connection for the whole download. Use
   it only for fast, trusted clients.
-* **`to_stream/2` and `send_chunked_export/4` emit no telemetry.**
 * **Atomic writes and power loss.** `to_file/3` syncs the file to disk before the
   rename, but not the parent directory (Erlang/OTP has no portable way to do that). On
   some filesystems, a crash or power loss right after the rename can leave the
   previous file in place.
-* **`meta.rows` includes the header row.**
+* **`meta.rows` includes the header row.** Use `meta.data_rows` for the number of
+  records. `rows` will stop counting the header in v0.3.0.
 * CSV only for now; see [ROADMAP.md](ROADMAP.md).
 
 ---
@@ -330,11 +367,14 @@ width and mapper. `bench/export_bench.exs` contains a reproducible benchmark
 |---|---|---|
 | `[:beam_export, :export, :start]` | `system_time` | `destination`, `format` |
 | `[:beam_export, :export, :chunk]` | `rows`, `bytes` (uncompressed) | `destination` |
-| `[:beam_export, :export, :stop]` | `duration` (native units), `rows`, `bytes` (on disk) | `destination`, `format` |
+| `[:beam_export, :export, :stop]` | `duration` (native units), `rows`, `data_rows`, `bytes` (on disk for files) | `destination`, `format`, `halted` |
 | `[:beam_export, :export, :exception]` | `duration` (native units) | `destination`, `kind`, `reason`, `stacktrace`, `format` |
 
-Emitted by `to_file/3` (`destination: :file`, also used by staged downloads) and
-`to_iodata/2` (`destination: :iodata`). See `BeamExport.Telemetry`.
+Every export function emits these events. `destination` is `:file` for `to_file/3`
+and staged downloads, `:iodata` for `to_iodata/2`, `:stream` for `to_stream/2` and
+`:chunked` for chunked downloads. Streams emit `:start` when consumption begins, and
+`halted: true` on `:stop` when the consumer stopped early (for example a client that
+disconnected), meaning the export is incomplete. See `BeamExport.Telemetry`.
 
 ---
 
