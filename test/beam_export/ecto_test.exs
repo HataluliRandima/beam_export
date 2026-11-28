@@ -26,8 +26,29 @@ defmodule BeamExport.EctoTest do
       # 1 header row + 50 user rows = 51 rows
       assert length(parsed) == 51
       assert hd(parsed) == ["ID", "Name", "Email", "Role"]
-      assert Enum.at(parsed, 1) == ["1", "User 1", "user1@example.com", "member"]
-      assert Enum.at(parsed, 2) == ["2", "User 2", "user2@example.com", "admin"]
+      # IDs are read back rather than assumed: PostgreSQL sequences are not reset
+      # when a sandboxed test rolls back.
+      [id1, id2 | _] = Repo.all(from(u in User, select: u.id, order_by: u.id))
+      assert Enum.at(parsed, 1) == ["#{id1}", "User 1", "user1@example.com", "member"]
+      assert Enum.at(parsed, 2) == ["#{id2}", "User 2", "user2@example.com", "admin"]
+    end
+
+    test ":columns reads Ecto schema structs" do
+      query = from(u in User, where: u.role == "admin", order_by: u.id, limit: 2)
+
+      assert {:ok, iodata, %{rows: 3}} =
+               BeamExport.to_iodata({Repo, query},
+                 columns: [
+                   {"Name", :name},
+                   {"Email Address", :email},
+                   {"Admin?", &(&1.role == "admin")}
+                 ],
+                 max_rows: 1
+               )
+
+      assert IO.iodata_to_binary(iodata) ==
+               "Name,Email Address,Admin?\r\n" <>
+                 "User 2,user2@example.com,true\r\nUser 4,user4@example.com,true\r\n"
     end
 
     test "streams filtered query" do

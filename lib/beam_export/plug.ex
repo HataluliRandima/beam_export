@@ -36,6 +36,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     """
 
     alias BeamExport.{ExportError, Options}
+    alias BeamExport.Stream, as: ExportStream
 
     @default_content_type "text/csv"
 
@@ -128,7 +129,7 @@ if Code.ensure_loaded?(Plug.Conn) do
 
       # Built (and validated) before the response starts, so invalid sources fail
       # with a regular 500 instead of a broken chunked response.
-      stream = BeamExport.to_stream(source, export_opts)
+      stream = ExportStream.build_instrumented(source, export_opts, :chunked)
 
       conn =
         conn
@@ -166,19 +167,25 @@ if Code.ensure_loaded?(Plug.Conn) do
           "beam_export_" <> Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
         )
 
-      # `File.mkdir/1` fails if the path exists, so the directory is always new and
-      # ours. It is restricted to the owner before any file is created inside it.
-      with :ok <- File.mkdir_p(root),
-           :ok <- File.mkdir(dir),
-           :ok <- File.chmod(dir, 0o700) do
-        dir
-      else
+      case make_private_dir(root, dir) do
+        :ok ->
+          dir
+
         {:error, reason} ->
           raise ExportError,
             reason: %File.Error{reason: reason, action: "create temporary directory", path: dir},
             message:
               "BeamExport could not create a private temporary directory under " <>
                 "#{inspect(root)}: #{:file.format_error(reason)}"
+      end
+    end
+
+    # `File.mkdir/1` fails if the path exists, so the directory is always new and
+    # ours. It is restricted to the owner before any file is created inside it.
+    defp make_private_dir(root, dir) do
+      with :ok <- File.mkdir_p(root),
+           :ok <- File.mkdir(dir) do
+        File.chmod(dir, 0o700)
       end
     end
 

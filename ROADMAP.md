@@ -1,124 +1,145 @@
 # BeamExport Roadmap
 
-This document outlines the planned future milestones and technical architecture for upcoming releases of `BeamExport`.
+Planned milestones for upcoming releases. Priorities follow one rule: make the
+existing CSV core dependable and pleasant for early adopters before widening the
+surface area. Everything before 1.0 may still change; breaking changes are called
+out in the [changelog](CHANGELOG.md).
 
 ---
 
-## 🎯 Release Horizons
+## Release horizons
 
 ```text
-v0.1.0 (Current)              v0.2.0                        v0.3.0                        v0.4.0
-┌───────────────────────┐     ┌───────────────────────┐     ┌───────────────────────┐     ┌───────────────────────┐
-│ • Production CSV Core │ ──> │ • Cloud Storage Sinks │ ──> │ • Additional Formats  │ ──> │ • Oban Background     │
-│ • Ecto Cursor Stream  │     │   (S3, GCS, R2)       │     │   (NDJSON, Parquet)   │     │   Worker Blueprint    │
-│ • Plug Staged/Chunked │     │ • Multipart Streaming │     │ • Pluggable Format    │     │ • Dialyzer in CI      │
-│ • Hardened Security   │     │ • Zero-Disk Uploads   │     │   Architecture        │     │ • Progress Webhooks   │
-└───────────────────────┘     └───────────────────────┘     └───────────────────────┘     └───────────────────────┘
+v0.1.0 (released)        v0.2.0                   v0.3.0                   v0.4.0
+┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐
+│ • CSV core         │   │ • Postgres in CI   │   │ • Format behaviour │   │ • Destination      │
+│ • Ecto cursors     │──>│ • Dialyzer, Credo  │──>│ • NDJSON           │──>│   behaviour        │
+│ • Plug staged /    │   │ • :bom, :columns   │   │ • Streaming XLSX   │   │ • S3-compatible    │
+│   chunked          │   │ • Telemetry gaps   │   │ • MySQL in CI      │   │   multipart sink   │
+│ • Hardened defaults│   │ • data_rows, guards│   │ • rows w/o header  │   │   (S3, R2, MinIO)  │
+│                    │   │ • HexDocs guides   │   │                    │   │                    │
+└────────────────────┘   └────────────────────┘   └────────────────────┘   └────────────────────┘
 ```
 
 ---
 
-## ☁️ Milestone 1 (v0.2.0): Cloud Object Storage Sinks
+## v0.2.0: Hardening and ergonomics
 
 ### Goal
-Directly stream large datasets to AWS S3, Google Cloud Storage, Cloudflare R2, or MinIO via S3-compatible multipart uploads without requiring intermediate local disk storage.
 
-### Planned Architecture: `BeamExport.Destination.S3`
-```text
-┌─────────────────┐       ┌─────────────────┐       ┌────────────────────────┐       ┌─────────────────┐
-│ Ecto DB Cursor  │ ────> │ CSV/Gzip Stream │ ────> │ 5MB Part Buffer Stream │ ────> │ S3 Multipart    │
-│ (Repo.stream)   │       │ (iodata chunks) │       │ (Stream.chunk_while)   │       │ Upload Parts    │
-└─────────────────┘       └─────────────────┘       └────────────────────────┘       └─────────────────┘
-```
+Close the gaps early users hit first, and verify the library against the
+databases it is actually used with.
 
-### Proposed API
-```elixir
-{:ok, meta} =
-  BeamExport.to_s3(
-    {MyApp.Repo, query},
-    bucket: "company-exports",
-    key: "exports/users_2026.csv.gz",
-    s3_client: MyApp.S3Client, # e.g. ExAws.S3 or ReqS3
-    compress: :gzip,
-    part_size_mb: 5,
-    headers: ["ID", "Email", "Name"],
-    mapper: fn u -> [u.id, u.email, u.name] end
-  )
-```
+### Items
 
-### Key Considerations
-- **Minimum Part Size:** S3 requires all multipart parts (except the last) to be $\ge 5\text{ MB}$. The pipeline will accumulate iodata up to 5 MB per part before dispatching asynchronously.
-- **Connection Isolation:** Database cursor is held only while reading and uploading chunks; once complete, the transaction commits and the multipart upload finalizes.
-- **Error Abort:** If an error occurs mid-stream, `AbortMultipartUpload` is automatically invoked to prevent orphaned, billed storage parts.
+- [x] **PostgreSQL in CI.** Run the full suite against PostgreSQL as well as SQLite
+  (`BEAM_EXPORT_TEST_DB=postgres`). Cursor, transaction and timeout behaviour is
+  what the library promises, and SQLite cannot exercise it the way Postgres does.
+- [x] **Current Elixir/OTP matrix.** Test the supported range up to the latest
+  Elixir and OTP releases.
+- [x] **Static analysis.** Dialyzer (cached PLTs), Credo and `mix hex.audit` /
+  `mix deps.audit` in CI, with zero warnings enforced.
+- [x] **`:bom` option.** Prefix the output with a UTF-8 byte order mark so Excel
+  opens non-ASCII text correctly.
+- [x] **`:columns` option.** Keep each header next to its value so the two cannot
+  drift apart:
+  ```elixir
+  columns: [{"ID", :id}, {"Email Address", & &1.email}, {"Created", :inserted_at}]
+  ```
+- [x] **Telemetry for every path.** Emit export events from `to_stream/2` and
+  `BeamExport.Plug.send_chunked_export/4`.
+- [x] **`meta.data_rows`.** Report data rows separately from the header row. Plan to
+  make `meta.rows` exclude the header in v0.3.0 (breaking, pre-1.0).
+- [x] **Size guard.** `:max_export_rows` and `:max_export_bytes` fail the export
+  with `BeamExport.LimitError` instead of filling the disk.
+- [x] **Guides on HexDocs.** "Phoenix downloads", "Background exports with Oban",
+  "Choosing staged vs chunked downloads".
+
+MySQL in CI moved to v0.3.0.
 
 ---
 
-## 📊 Milestone 2 (v0.3.0): Multi-Format Extensibility (NDJSON & Parquet)
+## v0.3.0: Formats
+
+Formats come before object storage: streaming XLSX has no workaround today, while
+S3 already works by writing with `to_file/3` and uploading the file (see the Oban
+guide). Formats also need no new dependencies.
+
+### Also in this release
+
+- [ ] **MySQL in CI.** Run the same suite against MySQL/MariaDB (`myxql`), next to
+  SQLite and PostgreSQL.
+- [ ] **`meta.rows` excludes the header row** (breaking, deprecated in v0.2.0). Use
+  `meta.data_rows` in the meantime.
 
 ### Goal
-Extend `BeamExport` beyond RFC 4180 CSV to support modern machine learning and analytics data interchange formats.
 
-### Target Formats
-1. **Newline-Delimited JSON (`NDJSON` / `.jsonl`):**
-   - High-throughput streaming of structured JSON objects.
-   - Built on `Jason.encode_to_iodata!/1` with zero extra string allocations.
-   - Ideal for log exports, Elasticsearch indexing, and BigQuery data ingestion.
+Support formats beyond RFC 4180 CSV behind a `BeamExport.Format` behaviour.
 
-2. **Apache Parquet (`.parquet`):**
-   - Columnar storage format for analytical queries (DuckDB, Snowflake, ClickHouse, Pandas).
-   - High compression ratio and typed schema definitions.
+- **NDJSON (`.ndjson` / `.jsonl`).** Cheap once the format behaviour exists. Use
+  the built-in `JSON` module on Elixir 1.18+ with Jason as an optional fallback.
+- **Streaming XLSX.** The most requested export format in business applications,
+  and common Elixir libraries build the whole workbook in memory. A streaming
+  writer with bounded memory sets BeamExport apart.
 
 ### Proposed API
+
 ```elixir
-# Streaming NDJSON export:
-BeamExport.to_file(
-  {MyApp.Repo, query},
-  "exports/events.ndjson.gz",
+BeamExport.to_file({MyApp.Repo, query}, "exports/events.ndjson.gz",
   format: :ndjson,
-  mapper: fn event -> %{id: event.id, type: event.type, payload: event.data} end
+  mapper: fn e -> %{id: e.id, type: e.type} end
 )
 ```
 
 ---
 
-## ⚙️ Milestone 3 (v0.4.0): Oban Background Worker Blueprint
+## v0.4.0: Destinations and S3-compatible storage
 
 ### Goal
-Provide a production-ready, turnkey Oban worker behavior and recipe for handling asynchronous background export workflows.
 
-### Planned Features: `BeamExport.Oban.Worker`
-- **Standardized Job Lifecycle:** Automatic state transitions (`queued` $\to$ `exporting` $\to$ `uploaded` $\to$ `completed` / `failed`).
-- **Telemetry-Driven Progress:** Emits chunk progress events so web apps can display live export progress bars over Phoenix LiveView or WebSockets.
-- **Signed URL Delivery:** Generates short-lived pre-signed download URLs (e.g. valid for 24 hours) upon completion and triggers email or webhook notifications.
-- **Resource Limits:** Built-in concurrency rate-limiting across Oban queues to prevent concurrent export jobs from starving primary application database pools.
+Stream exports directly to object storage (AWS S3, Cloudflare R2, MinIO, GCS via its
+S3 API) without local disk. This is also the answer to staged downloads hitting
+proxy timeouts: export in a background job, upload, then hand out a signed URL.
 
-### Proposed Usage
+### Design
+
+First extract a `BeamExport.Destination` behaviour that the existing file sink
+implements, then add `BeamExport.Destination.S3` on top of it.
+
+```text
+DB cursor ──> CSV / gzip iodata ──> 5 MB part buffer ──> multipart upload parts
+```
+
+- **Client-agnostic.** Depend on a small upload behaviour (initiate, upload part,
+  complete, abort) rather than on ExAws or Req directly; ship adapters as optional
+  integrations.
+- **Part sizes.** Every part except the last must be at least 5 MB; buffer iodata
+  until that size is reached.
+- **Abort on failure.** Any error calls `AbortMultipartUpload`, so failed exports do
+  not leave billed, orphaned parts. The "never report a truncated export as
+  successful" guarantee carries over.
+- **Connection lifetime.** The database connection is held while reading and
+  uploading; document the trade-off against staging to disk first.
+
+### Proposed API
+
 ```elixir
-defmodule MyApp.Workers.UserExportWorker do
-  use BeamExport.Oban.Worker,
-    repo: MyApp.Repo,
-    storage: :s3,
-    bucket: "my-app-exports"
-
-  @impl BeamExport.Oban.Worker
-  def build_query(%{"organization_id" => org_id}) do
-    from(u in MyApp.User, where: u.org_id == ^org_id)
-  end
-
-  @impl BeamExport.Oban.Worker
-  def mapper(user), do: [user.id, user.email, user.name]
-end
+{:ok, meta} =
+  BeamExport.to_destination({MyApp.Repo, query},
+    {BeamExport.Destination.S3, bucket: "exports", key: "users.csv.gz", client: MyApp.S3},
+    compress: :gzip,
+    columns: [{"ID", :id}, {"Email", :email}]
+  )
 ```
 
 ---
 
-## 🔍 Milestone 4: CI & Static Analysis (Dialyzer)
+## Later / on demand
 
-### Goal
-Ensure comprehensive static type safety and contract verification across all optional dependency configurations.
-
-### Action Items
-- Add `dialyxir` to `mix.exs` `:dev` and `:test` environments.
-- Generate and cache Dialyzer Persistent Lookup Tables (PLTs) in GitHub Actions (`.github/workflows/ci.yml`).
-- Enforce clean typespec verification with zero Dialyzer warnings in pull request checks.
-
+- **Oban helpers.** Start with the v0.2.0 guide. Add a small helper module only if
+  users keep writing the same worker code; avoid owning job state, webhooks or
+  notifications that Oban and the application already handle.
+- **Progress reporting.** Telemetry chunk events already enable LiveView progress
+  bars; document the pattern before adding API.
+- **Parquet.** Would require Explorer (a large native dependency). Consider only as
+  a separate optional integration if there is demand.

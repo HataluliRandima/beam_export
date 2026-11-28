@@ -20,6 +20,7 @@ defmodule BeamExport do
 
   Each record becomes one CSV row:
 
+    * with `:columns`, one field per column (see below)
     * with `:mapper`, the mapper's return value: a list (or tuple) of field values
     * a list or tuple is used as-is (so Ecto `select: [u.id, u.name]` and
       `select: {u.id, u.name}` work without a mapper)
@@ -27,7 +28,24 @@ defmodule BeamExport do
       strings naming existing atom keys (`:id` or `"id"`). A header that is not a field
       of a struct, or a map row that matches none of the headers, raises
       `BeamExport.EncodeError` rather than exporting blank columns. To use
-      human-readable titles such as `"Email Address"`, pass a `:mapper`.
+      human-readable titles such as `"Email Address"`, pass `:columns` or a `:mapper`.
+
+  `:columns` keeps each header next to the value it describes, so the two cannot
+  drift apart:
+
+      columns: [
+        :id,                                         # header "id", value record.id
+        {"Email Address", :email},                   # key lookup
+        {"Status", "status"},                        # string key, for string-keyed maps
+        {"Full Name", &"\#{&1.first} \#{&1.last}"}     # computed from the record
+      ]
+
+  Keys (atoms or strings) are looked up with `Map.fetch/2` on maps and structs;
+  functions receive the whole record and work with any record type. A key that is
+  not a field of a struct, a map that contains none of the keys, or a key on a record
+  that is not a map raises `BeamExport.EncodeError`. A key missing from one plain map
+  is an empty field. A raising function is reported as a `BeamExport.MappingError`
+  with its `:column`.
 
   ## Values
 
@@ -54,6 +72,12 @@ defmodule BeamExport do
     * `:headers` - list of column titles (strings or atoms) written as the first row.
       Also selects the keys read from map/struct records when no `:mapper` is given.
     * `:mapper` - `fn record -> [field, ...] end`.
+    * `:columns` - list of `{header, key_or_function}` tuples or atom keys. Replaces
+      `:headers` and `:mapper`, and cannot be combined with them. See "Records".
+    * `:max_export_rows` - fail with `BeamExport.LimitError` when the source has more
+      than this many records (the header row is not counted). Default: no limit.
+    * `:max_export_bytes` - fail with `BeamExport.LimitError` when the CSV output
+      (before compression) would exceed this many bytes. Default: no limit.
     * `:chunk_size` - rows per emitted chunk (and per file write). Default `500`.
     * `:separator` - field separator. Default `","`. Must not contain `"`, CR or LF.
     * `:line_terminator` - `"\\r\\n"` (default, RFC 4180) or `"\\n"`.
@@ -61,6 +85,11 @@ defmodule BeamExport do
       See "Security".
     * `:include_record_in_errors` - include record contents in `BeamExport.MappingError`.
       Default `false`. Never affects telemetry, which is always redacted.
+    * `:bom` - start the output with a UTF-8 byte order mark (`EF BB BF`). Default
+      `false`. Excel needs it to open UTF-8 CSV files with non-ASCII text (accents,
+      CJK, emoji) correctly when double-clicked; most other programs do not need it,
+      and some treat it as part of the first header. Counted in `:bytes`, not in
+      `:rows`.
 
   Ecto sources:
 
@@ -92,10 +121,13 @@ defmodule BeamExport do
   `to_file/3` and `to_iodata/2` return `{:ok, ...}` or `{:error, exception}`. Every
   error is an exception struct:
 
-    * `BeamExport.MappingError` - the mapper raised or returned a non-list.
+    * `BeamExport.MappingError` - the mapper (or a `:columns` function) raised, or the
+      mapper returned a non-list.
     * `BeamExport.EncodeError` - a record or value has no faithful CSV form.
     * `BeamExport.PreloadError` - the query has preloads.
     * `BeamExport.TimeoutError` - an Ecto stream stopped making progress.
+    * `BeamExport.LimitError` - the export exceeded `:max_export_rows` or
+      `:max_export_bytes`.
     * `BeamExport.ExportError` - other failures, such as a transaction that did not commit.
     * `File.Error` / `File.RenameError` - filesystem errors, including errors only
       reported when the file is closed (for example a full disk).
@@ -157,14 +189,15 @@ defmodule BeamExport do
   incomplete, and BeamExport never reports it as complete. Inside a transaction
   (`Repo.transaction/2`), the caller's connection is used directly.
 
-  This function emits no telemetry events.
+  Emits `BeamExport.Telemetry` events with `destination: :stream` while the stream is
+  consumed. A consumer that stops early produces a `:stop` event with `halted: true`.
 
   See the module documentation for options.
   """
   @spec to_stream(Enumerable.t() | {module(), Ecto.Queryable.t()}, keyword()) :: Enumerable.t()
   def to_stream(source, opts \\ []) do
     opts = Options.validate!(opts, :to_stream)
-    ExportStream.build(source, opts)
+    ExportStream.build_instrumented(source, opts, :stream)
   end
 
   @doc """
@@ -174,6 +207,7 @@ defmodule BeamExport do
 
     * `:path` - the target path
     * `:rows` - rows written, **including the header row**
+    * `:data_rows` - rows written, not counting the header row
     * `:bytes` - bytes written to disk (compressed size when gzipped)
     * `:compressed` - whether the file is gzip-compressed
     * `:duration` - in `:native` time units (`System.convert_time_unit/3`)
@@ -207,8 +241,9 @@ defmodule BeamExport do
   Memory grows with the size of the export: use it for small exports (tests, email
   attachments). Use `to_file/3` or `to_stream/2` for large ones.
 
-  Returns `{:ok, iodata, %{rows: rows, bytes: bytes, duration: duration}}`, where
-  `rows` includes the header row and `duration` is in `:native` time units, or
+  Returns `{:ok, iodata, %{rows: rows, data_rows: data_rows, bytes: bytes,
+  duration: duration}}`, where `rows` includes the header row, `data_rows` does not,
+  and `duration` is in `:native` time units, or
   `{:error, exception}` (see "Return values and errors").
 
   Ecto sources run in a transaction owned by the calling process.
@@ -235,7 +270,13 @@ defmodule BeamExport do
 
     case result do
       {:ok, {iodata, rows, bytes}} ->
-        meta = %{rows: rows, bytes: bytes, duration: System.monotonic_time() - start_time}
+        meta = %{
+          rows: rows,
+          data_rows: rows - ExportStream.header_rows(opts),
+          bytes: bytes,
+          duration: System.monotonic_time() - start_time
+        }
+
         Telemetry.stop(:iodata, meta, opts)
         {:ok, iodata, meta}
 

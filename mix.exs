@@ -1,7 +1,7 @@
 defmodule BeamExport.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source_url "https://github.com/HataluliRandima/beam_export"
 
   def project do
@@ -15,6 +15,14 @@ defmodule BeamExport.MixProject do
       description: description(),
       docs: docs(),
       deps: deps(),
+      dialyzer: [
+        # Optional dependencies must be in the PLT, or every call into them is
+        # reported as an unknown function.
+        plt_add_apps: [:mix, :ecto, :ecto_sql, :plug, :decimal],
+        plt_local_path: "priv/plts",
+        plt_core_path: "priv/plts",
+        flags: [:error_handling, :extra_return, :missing_return, :underspecs]
+      ],
       test_coverage: [
         # Test support code (repos, schemas, parsers) is not library code.
         ignore_modules: [~r/^BeamExport\.Test\./, BeamExport.DataCase],
@@ -47,9 +55,12 @@ defmodule BeamExport.MixProject do
       # Test and Dev dependencies
       {:nimble_csv, "~> 1.2", only: :test},
       {:ecto_sqlite3, "~> 0.15", only: [:dev, :test]},
+      {:postgrex, "~> 0.19", only: :test},
       {:benchee, "~> 1.0", only: [:dev, :test]},
       {:stream_data, "~> 1.0", only: [:dev, :test]},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.31", only: :dev, runtime: false}
     ]
   end
@@ -77,12 +88,24 @@ defmodule BeamExport.MixProject do
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url,
-      extras: ["README.md", "CHANGELOG.md", "ROADMAP.md", "LICENSE"],
+      extras: [
+        "README.md",
+        "guides/phoenix-downloads.md",
+        "guides/background-exports-oban.md",
+        "guides/staged-vs-chunked.md",
+        "CHANGELOG.md",
+        "ROADMAP.md",
+        "LICENSE"
+      ],
+      groups_for_extras: [
+        Guides: ~r{guides/}
+      ],
       groups_for_modules: [
         Integrations: [BeamExport.Plug, BeamExport.Telemetry],
         Errors: [
           BeamExport.EncodeError,
           BeamExport.ExportError,
+          BeamExport.LimitError,
           BeamExport.MappingError,
           BeamExport.PreloadError,
           BeamExport.TimeoutError

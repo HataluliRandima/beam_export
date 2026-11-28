@@ -2,29 +2,42 @@ defmodule BeamExport.Telemetry do
   @moduledoc """
   `:telemetry` events emitted by BeamExport.
 
-  Events are emitted by `BeamExport.to_file/3` (`destination: :file`, including
-  `BeamExport.Plug.send_staged_export/4`) and `BeamExport.to_iodata/2`
-  (`destination: :iodata`). `BeamExport.to_stream/2` and
-  `BeamExport.Plug.send_chunked_export/4` emit no events.
+  Every export function emits events. The `:destination` metadata tells them apart:
 
-  Handlers run synchronously in the process performing the export.
+  | Function | `:destination` |
+  |---|---|
+  | `BeamExport.to_file/3`, `BeamExport.Plug.send_staged_export/4` | `:file` |
+  | `BeamExport.to_iodata/2` | `:iodata` |
+  | `BeamExport.to_stream/2` | `:stream` |
+  | `BeamExport.Plug.send_chunked_export/4` | `:chunked` |
+
+  Handlers run synchronously in the process performing the export (for streams, the
+  process consuming the stream). Streams emit `:start` when consumption begins, not
+  when `to_stream/2` is called.
 
     * `[:beam_export, :export, :start]` - an export begins (after option validation).
       * Measurements: `%{system_time: integer()}`
-      * Metadata: `%{destination: :file | :iodata, format: :csv}`
-    * `[:beam_export, :export, :chunk]` - a chunk was written (`:file` only).
+      * Metadata: `%{destination: destination, format: :csv}`
+    * `[:beam_export, :export, :chunk]` - a chunk was written (`:file`) or handed to
+      the consumer (`:stream`, `:chunked`). Not emitted for `:iodata`.
       * Measurements: `%{rows: integer(), bytes: integer()}` - `bytes` are uncompressed
-      * Metadata: `%{destination: :file}`
-    * `[:beam_export, :export, :stop]` - the export completed successfully.
-      * Measurements: `%{duration: integer(), rows: integer(), bytes: integer()}`.
-        `duration` is in `:native` time units (convert with `System.convert_time_unit/3`),
-        `rows` includes the header row, and `bytes` is the size on disk (compressed
-        size for gzip files).
-      * Metadata: `%{destination: :file | :iodata, format: :csv}`
+      * Metadata: `%{destination: destination}`
+    * `[:beam_export, :export, :stop]` - the export ended without an error.
+      * Measurements: `%{duration: integer(), rows: integer(), data_rows: integer(),
+        bytes: integer()}`. `duration` is in `:native` time units (convert with
+        `System.convert_time_unit/3`), `rows` includes the header row, `data_rows`
+        does not, and `bytes` is the size on disk for `:file` (compressed size for
+        gzip files), otherwise the bytes produced.
+      * Metadata: `%{destination: destination, format: :csv, halted: boolean()}`.
+        `halted` is `true` when the consumer stopped a stream before its end (for
+        example `Enum.take/2`, or a client that disconnected from a chunked
+        download): the export is then incomplete. It is always `false` for `:file`
+        and `:iodata`.
     * `[:beam_export, :export, :exception]` - the export failed.
       * Measurements: `%{duration: integer()}` (`:native` time units)
-      * Metadata: `%{destination: atom(), kind: :error, reason: Exception.t(),
-        stacktrace: list(), format: :csv}`
+      * Metadata: `%{destination: destination, kind: :error | :exit | :throw,
+        reason: term(), stacktrace: list(), format: :csv}`. `reason` is an exception
+        when `kind` is `:error`.
 
   Exception metadata never contains record contents: `BeamExport.MappingError`s are
   always redacted (even with `include_record_in_errors: true`), and stacktrace
@@ -56,19 +69,25 @@ defmodule BeamExport.Telemetry do
   end
 
   @doc false
-  def stop(destination, %{duration: duration, rows: rows, bytes: bytes}, opts) do
+  def stop(destination, meta, opts, halted? \\ false) do
     :telemetry.execute(
       @prefix ++ [:stop],
-      %{duration: duration, rows: rows, bytes: bytes},
+      Map.take(meta, [:duration, :rows, :data_rows, :bytes]),
       %{
         destination: destination,
-        format: Keyword.get(opts, :format, :csv)
+        format: Keyword.get(opts, :format, :csv),
+        halted: halted?
       }
     )
   end
 
   @doc false
   def exception(destination, start_time, error, stacktrace, opts) do
+    exception(destination, start_time, :error, error, stacktrace, opts)
+  end
+
+  @doc false
+  def exception(destination, start_time, kind, reason, stacktrace, opts) do
     duration = System.monotonic_time() - start_time
 
     :telemetry.execute(
@@ -76,8 +95,8 @@ defmodule BeamExport.Telemetry do
       %{duration: duration},
       %{
         destination: destination,
-        kind: :error,
-        reason: sanitize_reason(error),
+        kind: kind,
+        reason: sanitize_reason(reason),
         stacktrace: BeamExport.Errors.redact_stacktrace(stacktrace),
         format: Keyword.get(opts, :format, :csv)
       }
