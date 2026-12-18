@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The test suite runs against MySQL too (`BEAM_EXPORT_TEST_DB=mysql`); CI tests
   SQLite on Elixir 1.17 to 1.19, and PostgreSQL and MySQL on the oldest and newest.
 - Slow tests are tagged `:slow` and run in one CI job (`mix test --include slow`).
+- Development lock file updated to patched `decimal` 3.2.1, `nimble_csv` 1.3.1,
+  `postgrex` 0.23.1 and `yaml_elixir` 2.13.1 (security advisories
+  EEF-CVE-2026-137152, EEF-CVE-2026-143855, EEF-CVE-2026-151446,
+  EEF-CVE-2026-139965 and EEF-CVE-2026-140436). BeamExport does not call
+  `Decimal.parse/1`; applications should still update `decimal` in their own lock
+  files.
 
 ## [0.2.0] - unreleased (included in 0.3.0)
 
