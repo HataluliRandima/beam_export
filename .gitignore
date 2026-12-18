@@ -29,3 +29,6 @@ beam_export-*.tar
 *.db
 *.db-shm
 *.db-wal
+
+# Dialyzer PLTs
+/priv/plts/

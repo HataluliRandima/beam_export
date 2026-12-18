@@ -195,6 +195,27 @@ defmodule BeamExport.PlugTest do
              ]
     end
   end
+
+  describe ":bom" do
+    test "staged and chunked downloads start with the UTF-8 byte order mark" do
+      staged =
+        BeamExport.Plug.send_staged_export(conn(:get, "/"), "u.csv", [["José"]],
+          headers: ["Name"],
+          bom: true
+        )
+
+      assert staged.resp_body == <<0xEF, 0xBB, 0xBF>> <> "Name\r\nJosé\r\n"
+
+      chunked =
+        BeamExport.Plug.send_chunked_export(conn(:get, "/"), "u.csv", [["José"]],
+          headers: ["Name"],
+          bom: true
+        )
+
+      {_adapter, %{chunks: body}} = chunked.adapter
+      assert body == <<0xEF, 0xBB, 0xBF>> <> "Name\r\nJosé\r\n"
+    end
+  end
 end
 
 defmodule BeamExport.PlugEctoTest do

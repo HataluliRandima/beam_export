@@ -1,6 +1,7 @@
 defmodule BeamExport.MappingError do
   @moduledoc """
-  Raised (or returned) when the `:mapper` function fails for a record.
+  Raised (or returned) when the `:mapper` function, or a function in `:columns`,
+  fails for a record.
 
   **Record contents are redacted by default.** Exceptions end up in logs, error
   trackers and telemetry handlers, so BeamExport never puts row data there unless
@@ -10,6 +11,8 @@ defmodule BeamExport.MappingError do
 
     * `:row` - the 1-based position of the failing record in the source
       (the header row is not counted).
+    * `:column` - the 1-based column whose `:columns` function failed, or `nil` for
+      a `:mapper` failure.
     * `:reason` - `{:exception, module}` when the mapper raised, or
       `{:invalid_return, type}` when it returned something other than a list or tuple.
     * `:record` - the record, or `:redacted`.
@@ -17,12 +20,21 @@ defmodule BeamExport.MappingError do
       example `key :email not found`), or `nil`.
     * `:original_error` - the exception the mapper raised, or `:redacted`.
   """
-  defexception [:message, :row, :reason, :detail, record: :redacted, original_error: :redacted]
+  defexception [
+    :message,
+    :row,
+    :column,
+    :reason,
+    :detail,
+    record: :redacted,
+    original_error: :redacted
+  ]
 
   @impl true
   def exception(opts) do
     include? = Keyword.get(opts, :include_record, false)
     row = Keyword.get(opts, :row)
+    column = Keyword.get(opts, :column)
     reason = Keyword.get(opts, :reason)
     record = if include?, do: Keyword.get(opts, :record), else: :redacted
     original = if include?, do: Keyword.get(opts, :original_error), else: :redacted
@@ -30,11 +42,12 @@ defmodule BeamExport.MappingError do
 
     %__MODULE__{
       row: row,
+      column: column,
       reason: reason,
       detail: detail,
       record: record,
       original_error: original,
-      message: build_message(row, reason, detail, record, original)
+      message: build_message(row, column, reason, detail, record, original)
     }
   end
 
@@ -45,13 +58,18 @@ defmodule BeamExport.MappingError do
       error
       | record: :redacted,
         original_error: :redacted,
-        message: build_message(error.row, error.reason, error.detail, :redacted, :redacted)
+        message:
+          build_message(error.row, error.column, error.reason, error.detail, :redacted, :redacted)
     }
   end
 
-  defp build_message(row, reason, detail, record, original) do
+  defp build_message(row, column, reason, detail, record, original) do
     base =
       case reason do
+        {:exception, module} when column != nil ->
+          "the :columns function for column #{column} raised #{inspect(module)} while " <>
+            "mapping data row #{row}" <> if(detail, do: " (#{detail})", else: "")
+
         {:invalid_return, type} ->
           "the :mapper returned a #{type} for data row #{row}, but it must return a " <>
             "list (or tuple) of field values"
@@ -116,6 +134,15 @@ defmodule BeamExport.EncodeError do
       * `:map_without_headers` - a map/struct record without `:headers` or `:mapper`.
       * `{:unknown_header, header, struct_module}` - a header is not a field of the struct.
       * `{:no_matching_headers, headers}` - none of the headers is a key of the map.
+      * `{:unknown_column_key, key, struct_module}` - a `:columns` key is not a field
+        of the struct.
+      * `{:no_matching_columns, keys}` - none of the `:columns` keys is a key of the map.
+      * `{:not_a_map, type}` - `:columns` reads keys, but the record is not a map or struct.
+      * `{:invalid_text, description}` - text that the format cannot store (NDJSON
+        and XLSX: invalid UTF-8; XLSX: control characters or more than 32,767
+        characters).
+      * `{:wrong_field_count, expected, actual}` - NDJSON: a record has a different
+        number of fields than there are column titles.
     * `:row` - 1-based data row (header row not counted), or `nil` for the header row.
     * `:column` - 1-based column, when known.
   """
@@ -127,7 +154,7 @@ defmodule BeamExport.EncodeError do
   end
 
   defp describe({:unsupported_value, type}, row, column) do
-    "cannot encode a #{type} value#{location(row, column)} as a CSV field. " <> hint(type)
+    "cannot encode a #{type} value#{location(row, column)} as a field. " <> hint(type)
   end
 
   defp describe({:invalid_row, type}, row, _column) do
@@ -152,6 +179,33 @@ defmodule BeamExport.EncodeError do
       "so every column would be blank. Use the map's keys as headers, or pass a :mapper"
   end
 
+  defp describe({:unknown_column_key, key, module}, row, column) do
+    "the :columns key #{inspect(key)} (column #{column}) is not a field of " <>
+      "#{inspect(module)} (data row #{row}). Struct keys are atoms such as :email; " <>
+      "use a function such as & &1.email for computed values"
+  end
+
+  defp describe({:no_matching_columns, keys}, row, _column) do
+    "none of the :columns keys #{inspect(keys)} is a key of the map in data row #{row}, " <>
+      "so every keyed column would be blank. Check that the keys match the map " <>
+      "(atom keys such as :id and string keys such as \"id\" are different)"
+  end
+
+  defp describe({:invalid_text, description}, row, column) do
+    "text#{location(row, column)} contains #{description}, which this format cannot " <>
+      "store. Clean it up in your :mapper or :columns function"
+  end
+
+  defp describe({:wrong_field_count, expected, actual}, row, _column) do
+    "data row #{row} has #{actual} fields, but there are #{expected} column titles. " <>
+      "Every record needs one value per title"
+  end
+
+  defp describe({:not_a_map, type}, row, _column) do
+    "data row #{row} is a #{type}, but :columns reads keys from maps and structs. " <>
+      "Use functions as accessors, for example {\"ID\", &elem(&1, 0)}, or a :mapper"
+  end
+
   defp location(nil, nil), do: ""
   defp location(nil, column), do: " in column #{column} of the header row"
   defp location(row, nil), do: " in data row #{row}"
@@ -162,6 +216,11 @@ defmodule BeamExport.EncodeError do
 
   defp hint("map"),
     do: "Convert it in your :mapper, for example with a JSON encoder"
+
+  defp hint("DateTime in time zone " <> _),
+    do:
+      "Excel has no time zones: convert it to UTC (DateTime.shift_zone/2) or to the " <>
+        "NaiveDateTime you want displayed in your :mapper or :columns function"
 
   defp hint(_type), do: "Convert it to a string in your :mapper"
 end
@@ -235,6 +294,41 @@ defmodule BeamExport.TimeoutError do
     "the database did not return the next batch of rows within #{timeout}ms, so " <>
       "BeamExport aborted the export. The export is INCOMPLETE. Raise the " <>
       ":batch_timeout option if your query legitimately needs longer per batch"
+  end
+end
+
+defmodule BeamExport.LimitError do
+  @moduledoc """
+  Raised (or returned) when an export exceeds `:max_export_rows`,
+  `:max_export_bytes`, or the 1,048,576 rows (header included) an Excel worksheet
+  can hold.
+
+  The export fails instead of being cut short, so a truncated file is never reported
+  as complete. `to_file/3` leaves no file behind (with the default `atomic: true`, an
+  existing file at the target path is kept). A consumer of `to_stream/2` may already
+  have received the chunks before the limit was reached.
+
+  Fields:
+
+    * `:limit` - `:max_export_rows`, `:max_export_bytes` or `:xlsx_rows`.
+    * `:value` - the configured limit.
+  """
+  defexception [:limit, :value]
+
+  @impl true
+  def message(%__MODULE__{limit: :max_export_rows, value: value}) do
+    "the export has more than #{value} data rows (max_export_rows: #{value}). " <>
+      "Narrow the query, or raise the limit"
+  end
+
+  def message(%__MODULE__{limit: :max_export_bytes, value: value}) do
+    "the export is larger than #{value} bytes (max_export_bytes: #{value}; measured " <>
+      "before gzip compression). Narrow the query, or raise the limit"
+  end
+
+  def message(%__MODULE__{limit: :xlsx_rows, value: value}) do
+    "the export has more than #{value} data rows, the most an Excel worksheet can " <>
+      "hold below its header row. Narrow the query, or export CSV instead"
   end
 end
 

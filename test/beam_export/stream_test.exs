@@ -131,7 +131,7 @@ defmodule BeamExport.StreamTest do
       assert {:ok, iodata, meta} = BeamExport.to_iodata(records, headers: ["ID", "Name"])
       binary = IO.iodata_to_binary(iodata)
 
-      assert meta.rows == 3
+      assert meta.rows == 2
       assert meta.bytes == byte_size(binary)
       assert binary =~ "ID,Name\r\n1,Test 1\r\n2,Test 2\r\n"
     end

@@ -6,16 +6,113 @@ on:
   pull_request:
     branches: [ main, master ]
 
+env:
+  MIX_ENV: test
+
 jobs:
+  lint:
+    name: Lint (format, Credo, Dialyzer, audits)
+    runs-on: ubuntu-24.04
+    env:
+      MIX_ENV: dev
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Elixir and Erlang
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.19'
+          otp-version: '28'
+
+      - name: Cache dependencies and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-lint-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-lint-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      # Building PLTs takes minutes; restore them unless mix.lock changed.
+      - name: Cache Dialyzer PLTs
+        uses: actions/cache@v4
+        with:
+          path: priv/plts
+          key: ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check code formatting
+        run: mix format --check-formatted
+
+      - name: Compile with warnings as errors
+        run: mix compile --warnings-as-errors
+
+      - name: Credo
+        run: mix credo
+
+      - name: Check for retired or vulnerable dependencies
+        run: |
+          mix hex.audit
+          mix deps.audit
+
+      - name: Dialyzer
+        run: mix dialyzer --format github
+
   test:
-    name: Test (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
-    runs-on: ubuntu-22.04
+    name: Test (${{ matrix.db }}, Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
       matrix:
-        elixir: ['1.15.7', '1.16.3', '1.17.0']
-        otp: ['25.3', '26.2']
+        include:
+          # SQLite across the supported Elixir/OTP range.
+          - { elixir: '1.17', otp: '26', db: sqlite }
+          - { elixir: '1.18', otp: '27', db: sqlite }
+          - { elixir: '1.19', otp: '28', db: sqlite, slow: true }
+          # PostgreSQL and MySQL on the oldest and newest supported versions.
+          - { elixir: '1.17', otp: '26', db: postgres }
+          - { elixir: '1.19', otp: '28', db: postgres }
+          - { elixir: '1.17', otp: '26', db: mysql }
+          - { elixir: '1.19', otp: '28', db: mysql }
+
+    # A service with an empty image is not started, so each job only runs the
+    # database it tests.
+    services:
+      postgres:
+        image: ${{ matrix.db == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: ${{ matrix.db == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -uroot -pmysql --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      BEAM_EXPORT_TEST_DB: ${{ matrix.db }}
+      DATABASE_URL: ${{ matrix.db == 'mysql' && 'mysql://root:mysql@127.0.0.1:3306' || 'postgres://postgres:postgres@localhost:5432' }}
 
     steps:
       - name: Checkout code
@@ -28,7 +125,7 @@ jobs:
           otp-version: ${{ matrix.otp }}
 
       - name: Cache dependencies and _build
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: |
             deps
@@ -40,13 +137,8 @@ jobs:
       - name: Install dependencies
         run: mix deps.get
 
-      - name: Check code formatting
-        run: mix format --check-formatted
-        if: matrix.elixir == '1.17.0' && matrix.otp == '26.2'
-
       - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors
 
       - name: Run test suite
-        run: mix test
-
+        run: mix test ${{ matrix.slow && '--include slow' || '' }}

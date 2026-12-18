@@ -1,7 +1,12 @@
 if Code.ensure_loaded?(Plug.Conn) do
   defmodule BeamExport.Plug do
     @moduledoc """
-    Plug and Phoenix integration for CSV downloads.
+    Plug and Phoenix integration for CSV, XLSX and NDJSON downloads.
+
+    The format follows the download filename's extension (`.xlsx`, `.ndjson`,
+    `.jsonl`; anything else is CSV) unless `:format` is given, and sets the default
+    content type: `text/csv; charset=utf-8`, `application/x-ndjson` or
+    `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`.
 
     Requires the optional `:plug` dependency.
 
@@ -36,8 +41,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     """
 
     alias BeamExport.{ExportError, Options}
-
-    @default_content_type "text/csv"
+    alias BeamExport.Stream, as: ExportStream
 
     @doc """
     Exports `source` to a private temporary file, then sends it as a download.
@@ -50,10 +54,11 @@ if Code.ensure_loaded?(Plug.Conn) do
 
       * `:tmp_dir` - parent directory for temporary exports. Defaults to
         `System.tmp_dir!()`. Never pass user input here.
-      * `:content_type` - the response content type. Defaults to `"text/csv"`, or
-        `"application/gzip"` when the export is gzip-compressed (`compress: true` or
-        a filename ending in `.gz`).
-      * `:charset` - the content type charset. Defaults to `"utf-8"` (none for gzip).
+      * `:content_type` - the response content type. Defaults to the format's (see
+        above), or `"application/gzip"` when the export is gzip-compressed
+        (`compress: true` or a filename ending in `.gz`).
+      * `:charset` - the content type charset. Defaults to `"utf-8"` for CSV, none
+        otherwise.
       * every option accepted by `BeamExport.to_file/3`.
 
     `filename` is only used for the `content-disposition` header (sanitized,
@@ -67,7 +72,7 @@ if Code.ensure_loaded?(Plug.Conn) do
             keyword()
           ) :: Plug.Conn.t()
     def send_staged_export(conn, filename, source, opts \\ []) do
-      opts = Options.validate!(opts, :send_staged_export)
+      opts = Options.validate!(opts, :send_staged_export, filename)
       {http_opts, export_opts} = Keyword.split(opts, Options.http_keys(:send_staged_export))
 
       tmp_root = Keyword.get(http_opts, :tmp_dir, System.tmp_dir!())
@@ -79,7 +84,7 @@ if Code.ensure_loaded?(Plug.Conn) do
 
       case BeamExport.to_file(source, tmp_path, export_opts) do
         {:ok, meta} ->
-          {content_type, charset} = content_type(http_opts, meta.compressed)
+          {content_type, charset} = content_type(http_opts, export_opts[:format], meta.compressed)
 
           conn
           |> Plug.Conn.put_private(:beam_export_file, tmp_path)
@@ -102,7 +107,7 @@ if Code.ensure_loaded?(Plug.Conn) do
     end
 
     @doc """
-    Streams CSV chunks directly to the client using chunked transfer encoding.
+    Streams the export directly to the client using chunked transfer encoding.
 
     Stops reading the source as soon as the client disconnects. Holds the database
     connection (for Ecto sources) for the whole download: prefer
@@ -110,8 +115,8 @@ if Code.ensure_loaded?(Plug.Conn) do
 
     ## Options
 
-      * `:content_type` - defaults to `"text/csv"`.
-      * `:charset` - defaults to `"utf-8"`.
+      * `:content_type` - defaults to the format's (see above).
+      * `:charset` - defaults to `"utf-8"` for CSV, none otherwise.
       * every option accepted by `BeamExport.to_stream/2`.
     """
     @spec send_chunked_export(
@@ -121,14 +126,13 @@ if Code.ensure_loaded?(Plug.Conn) do
             keyword()
           ) :: Plug.Conn.t()
     def send_chunked_export(conn, filename, source, opts \\ []) do
-      opts = Options.validate!(opts, :send_chunked_export)
+      opts = Options.validate!(opts, :send_chunked_export, filename)
       {http_opts, export_opts} = Keyword.split(opts, Options.http_keys(:send_chunked_export))
-      content_type = Keyword.get(http_opts, :content_type, @default_content_type)
-      charset = Keyword.get(http_opts, :charset, "utf-8")
+      {content_type, charset} = content_type(http_opts, export_opts[:format], false)
 
       # Built (and validated) before the response starts, so invalid sources fail
       # with a regular 500 instead of a broken chunked response.
-      stream = BeamExport.to_stream(source, export_opts)
+      stream = ExportStream.build_instrumented(source, export_opts, :chunked)
 
       conn =
         conn
@@ -146,16 +150,18 @@ if Code.ensure_loaded?(Plug.Conn) do
       end)
     end
 
-    defp content_type(http_opts, compressed?) do
+    defp content_type(http_opts, format, compressed?) do
+      {default_type, default_charset} = BeamExport.Format.module(format).content_type()
+
       case Keyword.fetch(http_opts, :content_type) do
         {:ok, type} ->
-          {type, Keyword.get(http_opts, :charset, "utf-8")}
+          {type, Keyword.get(http_opts, :charset, default_charset)}
 
         :error when compressed? ->
           {"application/gzip", Keyword.get(http_opts, :charset)}
 
         :error ->
-          {@default_content_type, Keyword.get(http_opts, :charset, "utf-8")}
+          {default_type, Keyword.get(http_opts, :charset, default_charset)}
       end
     end
 
@@ -166,19 +172,25 @@ if Code.ensure_loaded?(Plug.Conn) do
           "beam_export_" <> Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
         )
 
-      # `File.mkdir/1` fails if the path exists, so the directory is always new and
-      # ours. It is restricted to the owner before any file is created inside it.
-      with :ok <- File.mkdir_p(root),
-           :ok <- File.mkdir(dir),
-           :ok <- File.chmod(dir, 0o700) do
-        dir
-      else
+      case make_private_dir(root, dir) do
+        :ok ->
+          dir
+
         {:error, reason} ->
           raise ExportError,
             reason: %File.Error{reason: reason, action: "create temporary directory", path: dir},
             message:
               "BeamExport could not create a private temporary directory under " <>
                 "#{inspect(root)}: #{:file.format_error(reason)}"
+      end
+    end
+
+    # `File.mkdir/1` fails if the path exists, so the directory is always new and
+    # ours. It is restricted to the owner before any file is created inside it.
+    defp make_private_dir(root, dir) do
+      with :ok <- File.mkdir_p(root),
+           :ok <- File.mkdir(dir) do
+        File.chmod(dir, 0o700)
       end
     end
 
