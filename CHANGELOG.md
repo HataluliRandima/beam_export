@@ -55,7 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQLite on Elixir 1.17 to 1.19, and PostgreSQL and MySQL on the oldest and newest.
 - Slow tests are tagged `:slow` and run in one CI job (`mix test --include slow`).
 
-## [0.2.0] - 2026-11-28
+## [0.2.0] - unreleased (included in 0.3.0)
+
+Never published to Hex on its own: these changes first shipped in 0.3.0. They are
+listed separately so the step from 0.1.0 stays readable.
 
 ### Added
 
