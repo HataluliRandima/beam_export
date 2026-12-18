@@ -5,6 +5,19 @@ All notable changes to `beam_export` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-18
+
+### Fixed
+
+- Compiling BeamExport without the optional `decimal` dependency (for example in
+  a project that does not use Ecto) no longer prints an "unused alias Formatter"
+  warning.
+
+### Internal
+
+- CI compiles BeamExport as a dependency with several combinations of optional
+  dependencies and fails on any warning (`.github/scripts/check-optional-deps.sh`).
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
