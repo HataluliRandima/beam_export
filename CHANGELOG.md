@@ -37,8 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Elixir 1.17 or later is required** (was 1.15). Current releases of the test
+  dependencies no longer build on older versions, so they could not be tested.
 - `[:beam_export, :export, :exception]` metadata may now have `kind: :exit` or
   `kind: :throw` (from streams); `reason` is an exception when `kind` is `:error`.
+  Exit and throw values are reduced to an atom or the atom tag of a tuple (for
+  example `{:timeout, :redacted}`), because they can carry record data.
 
 ### Deprecated
 
@@ -48,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Internal
 
 - The test suite also runs against PostgreSQL (`BEAM_EXPORT_TEST_DB=postgres`), and
-  CI tests PostgreSQL plus Elixir 1.15 to 1.19 on OTP 25 to 28.
+  CI tests PostgreSQL plus Elixir 1.17 to 1.19 on OTP 26 to 28.
 - CI runs Credo, Dialyzer, `mix hex.audit` and `mix deps.audit`.
 - Development lock file updated to patched `db_connection` and `plug` releases
   (security advisories EEF-CVE-2026-133555 and EEF-CVE-2026-120287). Library

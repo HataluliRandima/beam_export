@@ -37,7 +37,9 @@ defmodule BeamExport.Telemetry do
       * Measurements: `%{duration: integer()}` (`:native` time units)
       * Metadata: `%{destination: destination, kind: :error | :exit | :throw,
         reason: term(), stacktrace: list(), format: :csv}`. `reason` is an exception
-        when `kind` is `:error`.
+        when `kind` is `:error`. For `:exit` and `:throw` (from streams), only an
+        atom reason or the atom tag of a tuple is kept, for example
+        `{:timeout, :redacted}`: their values can carry record data.
 
   Exception metadata never contains record contents: `BeamExport.MappingError`s are
   always redacted (even with `include_record_in_errors: true`), and stacktrace
@@ -96,7 +98,7 @@ defmodule BeamExport.Telemetry do
       %{
         destination: destination,
         kind: kind,
-        reason: sanitize_reason(reason),
+        reason: sanitize_reason(kind, reason),
         stacktrace: BeamExport.Errors.redact_stacktrace(stacktrace),
         format: Keyword.get(opts, :format, :csv)
       }
@@ -106,6 +108,20 @@ defmodule BeamExport.Telemetry do
   # Mapping errors are always redacted here, even when `include_record_in_errors: true`
   # was given: that option is for the returned/raised error, not for telemetry
   # handlers, which typically forward to logs and APM tools.
-  defp sanitize_reason(%BeamExport.MappingError{} = err), do: BeamExport.MappingError.redact(err)
-  defp sanitize_reason(other), do: other
+  defp sanitize_reason(:error, %BeamExport.MappingError{} = err),
+    do: BeamExport.MappingError.redact(err)
+
+  defp sanitize_reason(:error, other), do: other
+
+  # Exit and throw values are arbitrary terms and can carry record data, for example
+  # the arguments of a GenServer.call that timed out inside a mapper
+  # ({:timeout, {GenServer, :call, [server, {:lookup, email}, 5000]}}). Only an atom
+  # reason, or the atom tag of a tuple, is kept.
+  defp sanitize_reason(_kind, reason) when is_atom(reason), do: reason
+
+  defp sanitize_reason(_kind, reason)
+       when is_tuple(reason) and tuple_size(reason) > 0 and is_atom(elem(reason, 0)),
+       do: {elem(reason, 0), :redacted}
+
+  defp sanitize_reason(_kind, _reason), do: :redacted
 end

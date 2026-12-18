@@ -75,13 +75,11 @@ jobs:
       matrix:
         include:
           # SQLite across the supported Elixir/OTP range.
-          - { elixir: '1.15', otp: '25', db: sqlite }
-          - { elixir: '1.16', otp: '26', db: sqlite }
-          - { elixir: '1.17', otp: '27', db: sqlite }
+          - { elixir: '1.17', otp: '26', db: sqlite }
           - { elixir: '1.18', otp: '27', db: sqlite }
           - { elixir: '1.19', otp: '28', db: sqlite }
           # PostgreSQL on the oldest and newest supported versions.
-          - { elixir: '1.15', otp: '25', db: postgres }
+          - { elixir: '1.17', otp: '26', db: postgres }
           - { elixir: '1.19', otp: '28', db: postgres }
 
     services:
