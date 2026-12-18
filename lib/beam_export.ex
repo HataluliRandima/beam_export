@@ -68,7 +68,7 @@ defmodule BeamExport do
   |---|---|---|---|
   | `nil` | empty field | `null` | empty cell |
   | strings, atoms | as-is (formula-sanitized, see below) | string | text |
-  | integers | decimal digits | number | number |
+  | integers | decimal digits | number | number; text beyond 15 digits (Excel's precision) |
   | floats | shortest exact form: `0.1`, `1.0e-12` | number | number |
   | `Decimal` | plain notation: `1000`, `-0.00012` | string, plain notation | number (double precision) |
   | `Date`, `NaiveDateTime` | ISO 8601 | ISO 8601 string | Excel date (seconds precision) |

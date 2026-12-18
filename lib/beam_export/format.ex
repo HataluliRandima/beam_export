@@ -140,26 +140,46 @@ defmodule BeamExport.Format do
   defp validate_sheet_name!(nil), do: :ok
 
   defp validate_sheet_name!(name) when is_binary(name) do
-    cond do
-      name == "" or String.length(name) > 31 ->
-        raise ArgumentError, ":sheet_name must be 1 to 31 characters, got #{inspect(name)}"
-
-      String.contains?(name, ["[", "]", ":", "*", "?", "/", "\\"]) ->
-        raise ArgumentError,
-              ":sheet_name cannot contain any of [ ] : * ? / \\, got #{inspect(name)}"
-
-      String.starts_with?(name, "'") or String.ends_with?(name, "'") ->
-        raise ArgumentError,
-              ":sheet_name cannot start or end with an apostrophe, got #{inspect(name)}"
-
-      true ->
-        :ok
+    case sheet_name_problem(name) do
+      nil -> :ok
+      problem -> raise ArgumentError, ":sheet_name #{problem}, got #{inspect(name)}"
     end
   end
 
   defp validate_sheet_name!(name) do
     raise ArgumentError, ":sheet_name must be a string, got #{inspect(name)}"
   end
+
+  defp sheet_name_problem(name) do
+    cond do
+      not String.valid?(name) ->
+        "must be valid UTF-8"
+
+      not sheet_name_length_ok?(name) ->
+        "must be 1 to 31 characters"
+
+      String.match?(name, ~r/[\x00-\x1F]/) ->
+        "cannot contain control characters"
+
+      String.downcase(name) == "history" ->
+        ~s(cannot be "History", which Excel reserves)
+
+      String.contains?(name, ["[", "]", ":", "*", "?", "/", "\\"]) ->
+        "cannot contain any of [ ] : * ? / \\"
+
+      apostrophe_edge?(name) ->
+        "cannot start or end with an apostrophe"
+
+      true ->
+        nil
+    end
+  end
+
+  # Excel counts UTF-16 code units.
+  defp sheet_name_length_ok?(name),
+    do: name != "" and byte_size(:unicode.characters_to_binary(name, :utf8, :utf16)) <= 62
+
+  defp apostrophe_edge?(name), do: String.starts_with?(name, "'") or String.ends_with?(name, "'")
 
   defp reject_duplicate_keys!(names) do
     duplicates =

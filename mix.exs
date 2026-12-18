@@ -18,7 +18,7 @@ defmodule BeamExport.MixProject do
       dialyzer: [
         # Optional dependencies must be in the PLT, or every call into them is
         # reported as an unknown function.
-        plt_add_apps: [:mix, :ecto, :ecto_sql, :plug, :decimal],
+        plt_add_apps: [:mix, :ecto, :ecto_sql, :plug, :decimal, :exceed],
         plt_local_path: "priv/plts",
         plt_core_path: "priv/plts",
         flags: [:error_handling, :extra_return, :missing_return, :underspecs]

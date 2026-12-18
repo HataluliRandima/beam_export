@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dates are typed cells; text is never evaluated as a formula. Values Excel cannot
   store (control characters, text over 32,767 characters, a `DateTime` outside UTC,
   more than 1,048,575 records) fail the export instead of producing a file Excel
-  refuses to open. Needs `:headers` or `:columns`. New `:sheet_name` option.
+  refuses to open. Integers longer than Excel's 15 significant digits (IDs, for
+  example) are written as text so no digit is lost, and `_xHHHH_` sequences in text
+  are escaped so Excel does not decode them. Needs `:headers` or `:columns`. New
+  `:sheet_name` option, checked against Excel's rules for sheet names.
 - **NDJSON exports** (`format: :ndjson`, or a `.ndjson` / `.jsonl` path, optionally
   gzipped): one JSON object per record keyed by the column titles, or an array
   without titles. Lists and maps become nested JSON; decimals become strings.
@@ -38,6 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `:separator`, `:line_terminator` and `bom: true` raise `ArgumentError` for formats
   other than CSV. Existing CSV exports are unaffected.
 - `BeamExport.EncodeError` messages say "as a field" instead of "as a CSV field".
+
+### Fixed
+
+- `LICENSE` now contains the unmodified Apache License 2.0 text. The copy shipped
+  in earlier releases was altered: its limitation-of-liability clause (Section 8)
+  said "exemplary damages" where the license says "consequential damages", and the
+  appendix was missing. The package was always intended to be, and is now,
+  licensed under the standard Apache License 2.0.
 
 ### Internal
 

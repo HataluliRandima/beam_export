@@ -199,7 +199,19 @@ defmodule BeamExport.Format.XLSXTest do
     end
 
     test ":sheet_name is validated and only allowed for XLSX" do
-      for name <- ["", String.duplicate("a", 32), "a/b", "x?", "'quoted'"] do
+      for name <- [
+            "",
+            String.duplicate("a", 32),
+            # 16 graphemes, but 32 UTF-16 code units
+            String.duplicate("😀", 16),
+            <<0xFF>>,
+            "tab\there",
+            "History",
+            "history",
+            "a/b",
+            "x?",
+            "'quoted'"
+          ] do
         assert_raise ArgumentError, ~r/:sheet_name/, fn ->
           BeamExport.to_iodata([], format: :xlsx, headers: ["n"], sheet_name: name)
         end
@@ -208,6 +220,94 @@ defmodule BeamExport.Format.XLSXTest do
       assert_raise ArgumentError, ~r/only applies to XLSX/, fn ->
         BeamExport.to_iodata([], sheet_name: "Data")
       end
+
+      assert {:ok, _, _} =
+               BeamExport.to_iodata([[1]],
+                 format: :xlsx,
+                 headers: ["n"],
+                 sheet_name: String.duplicate("😀", 15) <> "a"
+               )
+    end
+  end
+
+  describe "values Excel would change" do
+    # Excel decodes `_xHHHH_` in cell text (ECMA-376 ST_Xstring), so a literal one is
+    # written with its underscore escaped as `_x005F_`, as Excel itself does. The
+    # XLSX readers available to tests do not decode inline text, so the written XML
+    # is checked instead.
+    test "_xHHHH_ sequences in text are escaped so Excel shows them as written" do
+      path = tmp_path()
+      texts = ["_x0041_", "a_x00e9_b", "_x0041", "_xZZZZ_", "__x0041__", "plain"]
+
+      assert {:ok, _} =
+               BeamExport.to_file([texts], path, headers: ["_x0042_", "b", "c", "d", "e", "f"])
+
+      {xml, 0} = System.cmd("unzip", ["-p", path, "xl/worksheets/sheet1.xml"])
+      cells = Regex.scan(~r{<t>([^<]*)</t>}, xml, capture: :all_but_first) |> List.flatten()
+
+      assert cells == [
+               "_x005F_x0042_",
+               "b",
+               "c",
+               "d",
+               "e",
+               "f",
+               "_x005F_x0041_",
+               "a_x005F_x00e9_b",
+               "_x0041",
+               "_xZZZZ_",
+               "__x005F_x0041__",
+               "plain"
+             ]
+    end
+
+    test "integers beyond 15 digits are written as text, keeping every digit" do
+      path = tmp_path()
+
+      row = [
+        999_999_999_999_999,
+        1_000_000_000_000_000,
+        1_234_567_890_123_456_789,
+        -1_234_567_890_123_456_789
+      ]
+
+      assert {:ok, _} = BeamExport.to_file([row], path, headers: ~w(a b c d))
+
+      assert read_sheet(path) == [
+               ~w(a b c d),
+               [
+                 999_999_999_999_999.0,
+                 "1000000000000000",
+                 "1234567890123456789",
+                 "-1234567890123456789"
+               ]
+             ]
+    end
+  end
+
+  describe "enumerating twice" do
+    test "each enumeration of an XLSX stream counts its own records" do
+      parent = self()
+      ref = make_ref()
+
+      :telemetry.attach(
+        "xlsx-twice-#{inspect(ref)}",
+        [:beam_export, :export, :stop],
+        fn _event, measurements, _metadata, _ ->
+          if self() == parent, do: send(parent, {ref, measurements.rows})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach("xlsx-twice-#{inspect(ref)}") end)
+
+      stream = BeamExport.to_stream(for(i <- 1..10, do: [i]), format: :xlsx, headers: ["n"])
+      first = stream |> Enum.to_list() |> IO.iodata_to_binary()
+      second = stream |> Enum.to_list() |> IO.iodata_to_binary()
+
+      assert_received {^ref, 10}
+      assert_received {^ref, 10}
+      assert read_binary(first) == read_binary(second)
     end
   end
 

@@ -295,7 +295,7 @@ Unknown options raise `ArgumentError`, so a typo cannot silently turn a feature 
 |---|---|---|---|
 | `nil` | empty field | `null` | empty cell |
 | strings, atoms | as-is (formula-sanitized by default) | string | text |
-| integers, floats | `42`, shortest exact float: `0.1` | number | number |
+| integers, floats | `42`, shortest exact float: `0.1` | number | number (integers over 15 digits: text, so no digit is lost) |
 | `Decimal` | plain notation: `1000`, `-0.00012` | string, plain notation | number (double precision) |
 | `Date`, `NaiveDateTime` | ISO 8601 | ISO 8601 string | Excel date (seconds precision) |
 | `DateTime` | ISO 8601 | ISO 8601 string | Excel date; must be UTC |

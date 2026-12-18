@@ -13,6 +13,8 @@ if Code.ensure_loaded?(Exceed) do
     #   * DateTime values must be in UTC (Excel has no time zones)
     #   * Decimal values become Excel numbers (double precision)
     #   * Time values become ISO 8601 text
+    #   * integers with more than 15 digits become text (Excel keeps 15 digits)
+    #   * `_xHHHH_` sequences in text are escaped so Excel does not decode them
     #   * a worksheet holds at most 1_048_576 rows, header row included
     #
     # Text cells are never evaluated as formulas, so `:sanitize_formulas` does not
@@ -24,6 +26,7 @@ if Code.ensure_loaded?(Exceed) do
 
     @max_data_rows 1_048_575
     @max_cell_chars 32_767
+    @max_exact_integer 999_999_999_999_999
     @default_sheet_name "Sheet1"
 
     @impl true
@@ -33,6 +36,13 @@ if Code.ensure_loaded?(Exceed) do
     @impl true
     def encode(rows, headers, opts) do
       headers = Enum.with_index(headers, 1) |> Enum.map(fn {h, col} -> header(h, col) end)
+
+      # Built on each enumeration, so a stream enumerated twice counts each run's
+      # records from zero.
+      fn acc, fun -> rows |> workbook(headers, opts) |> Enumerable.reduce(acc, fun) end
+    end
+
+    defp workbook(rows, headers, opts) do
       counter = :counters.new(1, [])
 
       cells =
@@ -88,7 +98,11 @@ if Code.ensure_loaded?(Exceed) do
 
     defp cell(nil), do: nil
     defp cell(value) when is_boolean(value), do: value
-    defp cell(value) when is_integer(value) or is_float(value), do: value
+    # Excel keeps 15 significant digits, so longer integers (IDs, for example) are
+    # written as text to keep every digit.
+    defp cell(value) when is_integer(value) and abs(value) <= @max_exact_integer, do: value
+    defp cell(value) when is_integer(value), do: Integer.to_string(value)
+    defp cell(value) when is_float(value), do: value
     defp cell(value) when is_binary(value), do: text(value)
     defp cell(value) when is_atom(value), do: text(Atom.to_string(value))
     defp cell(%Date{} = value), do: value
@@ -144,7 +158,19 @@ if Code.ensure_loaded?(Exceed) do
           raise EncodeError, reason: {:invalid_text, "more than #{@max_cell_chars} characters"}
 
         true ->
-          value
+          escape_underscore_codes(value)
+      end
+    end
+
+    # Excel reads `_xHHHH_` in cell text as an escaped character (`_x0041_` shows as
+    # "A"; ECMA-376 ST_Xstring). The underscore of such a sequence is itself escaped
+    # as `_x005F_`, as Excel does, so the text shows as written. Readers that do not
+    # decode these sequences show the escaped form.
+    defp escape_underscore_codes(value) do
+      if :binary.match(value, "_x") == :nomatch do
+        value
+      else
+        Regex.replace(~r/_(?=x[0-9A-Fa-f]{4}_)/, value, "_x005F_")
       end
     end
 
