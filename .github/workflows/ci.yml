@@ -58,6 +58,11 @@ jobs:
       - name: Credo
         run: mix credo
 
+      # Users compile BeamExport without some optional dependencies; this repo's
+      # own environments always have all of them, so check those builds separately.
+      - name: Compile without optional dependencies, warning-free
+        run: .github/scripts/check-optional-deps.sh
+
       - name: Check for retired or vulnerable dependencies
         run: |
           mix hex.audit

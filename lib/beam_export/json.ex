@@ -14,7 +14,6 @@ defmodule BeamExport.JSON do
   # It exists so NDJSON works on every supported Elixir version (the built-in JSON
   # module needs Elixir 1.18) without adding a dependency.
 
-  alias BeamExport.CSV.Formatter
   alias BeamExport.EncodeError
 
   @spec encode(term()) :: iodata()
@@ -34,7 +33,8 @@ defmodule BeamExport.JSON do
 
   if Code.ensure_loaded?(Decimal) do
     def encode(%Decimal{} = value),
-      do: string(Formatter.format(value, sanitize_formulas: false))
+      # Full name: an alias would be unused when Decimal is not installed.
+      do: string(BeamExport.CSV.Formatter.format(value, sanitize_formulas: false))
   end
 
   def encode(%module{} = struct) do
