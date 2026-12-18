@@ -346,7 +346,8 @@ end
   spreadsheets, pass `sanitize_formulas: false`.
 * **No row data in errors or telemetry.** `MappingError`s are redacted: they report
   the row number and a safe description (for example `key :email not found`), not the
-  record. Stacktraces in telemetry carry arities, not arguments. Opt in with
+  record. Stacktraces in telemetry carry arities, not arguments, and exit or throw
+  values are reduced to their atom tag (`{:timeout, :redacted}`). Opt in with
   `include_record_in_errors: true` while debugging. Exceptions raised by your own
   source or by the database driver are passed through unchanged.
 * **Files.** Exports are created with mode `0600`. Staged downloads use a fresh `0700`

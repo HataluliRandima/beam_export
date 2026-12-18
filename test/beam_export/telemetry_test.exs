@@ -182,6 +182,34 @@ defmodule BeamExport.TelemetryTest do
       assert {:exception, _, %{kind: :throw, reason: :stop_now}} = List.last(drain_events())
     end
 
+    test "an exit from the mapper reaches the caller unchanged but is redacted in telemetry" do
+      reason = {:timeout, {GenServer, :call, [Lookup, {:lookup, "jane@example.com"}, 5000]}}
+
+      stream =
+        BeamExport.to_stream([%{email: "jane@example.com"}], mapper: fn _ -> exit(reason) end)
+
+      assert catch_exit(Enum.to_list(stream)) == reason
+
+      assert {:exception, _, metadata} = List.last(drain_events())
+      assert metadata.kind == :exit
+      assert metadata.reason == {:timeout, :redacted}
+      refute inspect(metadata) =~ "jane@example.com"
+    end
+
+    test "thrown values are reduced to an atom or an atom tag in telemetry" do
+      for {thrown, expected} <- [
+            {:stop, :stop},
+            {{:found, "secret@example.com"}, {:found, :redacted}},
+            {"secret@example.com", :redacted},
+            {%{email: "secret@example.com"}, :redacted}
+          ] do
+        stream = BeamExport.to_stream([[1]], mapper: fn _ -> throw(thrown) end)
+
+        assert catch_throw(Enum.to_list(stream)) == thrown
+        assert {:exception, _, %{kind: :throw, reason: ^expected}} = List.last(drain_events())
+      end
+    end
+
     test "suspension (Stream.zip) keeps working and reports one stop" do
       stream = BeamExport.to_stream(for(i <- 1..6, do: [i]), chunk_size: 2)
 
